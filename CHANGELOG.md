@@ -1,0 +1,71 @@
+# Changelog
+
+All notable changes to MDMLens are listed here. Versions follow
+[semantic versioning](https://semver.org/).
+
+## 1.0.0 — 2026-12-08
+
+First public release.
+
+### Dashboard and pages
+- **Overview**: device counts, share on your target OS, *Needs attention*
+  alerts, a comparison by site, trends over 30 days to a year, OS versions in use.
+- **Computers and mobile devices**: lists with search, filters, sortable
+  columns, a column chooser and CSV export; a page for each device, read live
+  from Jamf Pro. Fleet-wide device search (the **Search** button or `/`).
+- **Stats dashboard**: a shared tile layout of fleet figures with no device
+  names, for leadership or a wall screen.
+- **Health**: security updates and time to patch, OS update progress from
+  Jamf Pro's managed software updates, and expiry warnings for enrollment and
+  Volume Purchasing tokens, the built-in CA and device MDM profiles.
+- **Apple security feed**: devices missing an Apple security update or a fix for
+  an actively exploited flaw, and devices on an OS Apple no longer patches,
+  from the community feed SOFA (`sofafeed.macadmins.io`). Turn off with
+  `APPLE_SECURITY_FEED=off`, or point `APPLE_SECURITY_FEED_URL` at a mirror.
+- **Mac security settings**: firewall, System Integrity Protection, Gatekeeper,
+  XProtect and Recovery Lock, with alerts and list filters. Low-disk alerts.
+- **Patching policy**: newest major version, N-1, or a minimum version, set
+  separately for macOS and for iOS/iPadOS/tvOS.
+- **Tracked apps** (iPhone, iPad and Mac), **replacement planning** and
+  optional **Jamf Setup roles** from a mobile device extension attribute.
+- Six colour schemes (including colour-blind-safe and high contrast), two text
+  sizes, desktop, tablet and phone layouts.
+
+### Reports
+- Sixteen PDF reports (seventeen with Jamf Setup roles), each as a one-page
+  overview or in detail, in four groups: Fleet, Security & life cycle, People
+  and Over time. A page estimate before downloading.
+
+### Notifications and alerts
+- *Needs attention* alerts that owners and administrators can acknowledge,
+  dismiss or turn off for everyone.
+- Alert notices instantly to Microsoft Teams or Slack, and as a daily email
+  summary, with a choice per alert of where it goes and how big a rise is news.
+- Scheduled report emails, weekly or monthly, with retries and catch-up after
+  downtime.
+
+### Accounts and access
+- Local accounts with five roles: Owner, Administrator, Viewer, Auditor and
+  Executive. Per-site limits for administrators, viewers and executives.
+- Two-step sign-in with authenticator apps and recovery codes; an owner can
+  require it for owners and administrators.
+- A one-time setup code (printed in the server log) protects first-owner
+  setup; `ADMIN_PASSWORD` sets your own instead.
+- A full access history, kept 400 days, with CSV export.
+- **Dashboard share links**: secret links to the stats dashboard, with site
+  limits and an expiry.
+- **API tokens**: read-only access to statistics, trends, alerts and optionally
+  the device lists, for Power BI, Grafana or scripts.
+
+### Security
+- Read-only towards Jamf Pro, through one OAuth API client (Jamf Pro 10.49 or
+  newer).
+- Default-deny API, capability-based roles, site scoping on the server.
+- scrypt password hashes, `Secure`/`HttpOnly`/`SameSite=Strict` session cookies,
+  idle and absolute session limits, sign-in pauses after failed attempts.
+- Strict security headers; PDFs printed with JavaScript and network access off;
+  the container runs as an unprivileged user.
+
+### Install
+- Published as `ghcr.io/devscape-io/mdmlens` (amd64 and arm64), with a one-line
+  installer and a Docker Compose file.

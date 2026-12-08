@@ -1,0 +1,108 @@
+name: Release
+
+# Pushing a tag like v1.2.0 builds the Docker image, smoke-tests it, publishes
+# it to ghcr.io and creates a GitHub Release carrying the install files from
+# dist/ (docker-compose.yml and install.sh).
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write    # create the GitHub Release
+  packages: write    # push to ghcr.io
+
+env:
+  IMAGE: ghcr.io/devscape-io/mdmlens
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # VERSION is normally filled in by `git archive` (export-subst). A plain
+      # checkout still has the placeholder, so stamp it the same way here.
+      - name: Stamp VERSION
+        run: echo "$(git rev-parse HEAD) $(git show -s --format=%cI HEAD)" > VERSION
+
+      - name: Tag matches package.json
+        run: |
+          want="v$(node -p 'require("./package.json").version')"
+          [ "$GITHUB_REF_NAME" = "$want" ] || { echo "tag $GITHUB_REF_NAME does not match package.json ($want)"; exit 1; }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check sources
+        run: |
+          for f in server.js lib/*.js report_download/build-report.js public/shared/fleet.js; do node --check "$f"; done
+          python3 -m py_compile report_download/render-doc.py
+
+      - name: Tests
+        run: |
+          npm ci
+          npm test
+        env:
+          APPLE_SECURITY_FEED: 'off'
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+
+      # Build for this runner only, and prove the image starts before publishing.
+      - name: Build test image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: mdmlens:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test
+        run: |
+          docker run -d --name smoke -p 3000:3000 -e DATA_DIR=/tmp/smoke-data mdmlens:test
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://localhost:3000/api/status &&
+               curl -fsS -o /dev/null http://localhost:3000/; then
+              echo "smoke test passed"; exit 0
+            fi
+            sleep 2
+          done
+          docker logs smoke
+          exit 1
+
+      - name: Build and push (amd64 + arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            dist/docker-compose.yml
+            dist/install.sh

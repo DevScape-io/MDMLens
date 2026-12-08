@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# mdmlens-deploy: build, smoke-test and swap the live mdmlens
+# container, rolling back automatically if the new one is unhealthy.
+#
+# Installed root-owned at /usr/local/sbin/mdmlens-deploy by
+# deploy/install.sh. The deploy user runs it through one sudoers rule, so they
+# never need membership in the `docker` group (which is root-equivalent). The
+# docker run flags come only from the root-owned /etc/mdmlens/deploy.env,
+# never from the caller.
+#
+# Usage:
+#   mdmlens-deploy deploy <tarball> <git-sha>   build + test + go live
+#   mdmlens-deploy rollback                     back to the previous release
+#   mdmlens-deploy status                       live container + release history
+#   mdmlens-deploy logs [lines]                 tail the live container's logs
+set -euo pipefail
+umask 077
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+log() { printf '[deploy %s] %s\n' "$(date +%H:%M:%S)" "$*"; }
+die() { log "ERROR: $*" >&2; exit 1; }
+
+[[ $EUID -eq 0 ]] || die "must run as root (use: sudo -n $0 ...)"
+
+CONF=/etc/mdmlens/deploy.env
+[[ -f $CONF && ! -L $CONF && $(stat -c %u "$CONF") == 0 ]] || die "$CONF missing or not root-owned; run deploy/install.sh"
+# shellcheck source=/dev/null
+source "$CONF"   # CONTAINER IMAGE_REPO STAGING_DIR STATE_DIR BACKUP_DIR KEEP_RELEASES KEEP_BACKUPS RUN_ARGS[]
+: "${CONTAINER:?}" "${IMAGE_REPO:?}" "${STAGING_DIR:?}" "${STATE_DIR:?}" "${BACKUP_DIR:?}"
+KEEP_RELEASES=${KEEP_RELEASES:-5}
+KEEP_BACKUPS=${KEEP_BACKUPS:-10}
+HISTORY=$STATE_DIR/history          # one release tag per line, newest last; last line = live
+PREV=${CONTAINER}-prev
+SMOKE=${CONTAINER}-smoke
+
+mkdir -p "$STATE_DIR" "$BACKUP_DIR"
+touch "$HISTORY"
+
+exec 9>/run/mdmlens-deploy.lock
+flock -n 9 || die "another deploy is already running"
+
+exists()  { docker inspect "$1" >/dev/null 2>&1; }
+running() { [[ $(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) == true ]]; }
+
+# Healthy = process up, API answers, and the page itself is served.
+health() {
+  local c=$1 timeout=${2:-90} waited=0
+  while (( waited < timeout )); do
+    running "$c" || return 1
+    if docker exec "$c" curl -fsS -o /dev/null http://127.0.0.1:3000/api/status 2>/dev/null &&
+       docker exec "$c" curl -fsS -o /dev/null http://127.0.0.1:3000/ 2>/dev/null; then
+      return 0
+    fi
+    sleep 2; waited=$(( waited + 2 ))
+  done
+  return 1
+}
+
+backup_data() {
+  exists "$CONTAINER" || return 0
+  local image out
+  image=$(docker inspect -f '{{.Image}}' "$CONTAINER")
+  out=$BACKUP_DIR/data-$(date +%Y%m%d-%H%M%S).tgz
+  if docker run --rm --volumes-from "$CONTAINER" -v "$BACKUP_DIR:/backup" --entrypoint tar \
+       "$image" czf "/backup/$(basename "$out")" -C /data . >/dev/null 2>&1; then
+    chmod 600 "$out" 2>/dev/null || true; log "Backed up /data → $out"
+  else
+    log "WARNING: could not back up /data (continuing)"
+  fi
+  ls -1t "$BACKUP_DIR"/data-*.tgz 2>/dev/null | tail -n +$(( KEEP_BACKUPS + 1 )) | xargs -r rm -f
+}
+
+# Replace the live container with one running $1. Restores the old container
+# if the new one fails its health check.
+swap_to() {
+  local image=$1
+  docker rm -f "$PREV" >/dev/null 2>&1 || true
+  backup_data
+
+  # Note: this function runs under `swap_to ... || die`, where set -e is off,
+  # so every step that matters is checked explicitly.
+  if exists "$CONTAINER"; then
+    log "Stopping live container"
+    if ! docker stop -t 15 "$CONTAINER" >/dev/null; then
+      log "Could not stop the live container; leaving it as is"; return 1
+    fi
+    if ! docker rename "$CONTAINER" "$PREV"; then
+      log "Could not rename the live container; restarting it unchanged"
+      docker start "$CONTAINER" >/dev/null || true
+      return 1
+    fi
+  fi
+  # From here on the name $CONTAINER can only refer to the new container.
+
+  log "Starting $image"
+  if docker run -d --name "$CONTAINER" "${RUN_ARGS[@]}" "$image" >/dev/null && health "$CONTAINER" 90; then
+    docker rm -f "$PREV" >/dev/null 2>&1 || true
+    log "Live: $image"
+    return 0
+  fi
+
+  log "New container is unhealthy. Last log lines:"
+  docker logs --tail 60 "$CONTAINER" 2>&1 | sed 's/^/    /' || true
+  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  if exists "$PREV"; then
+    docker rename "$PREV" "$CONTAINER"
+    docker start "$CONTAINER" >/dev/null
+    if health "$CONTAINER" 60; then log "Restored the previous container"; else log "WARNING: previous container also unhealthy"; fi
+  fi
+  return 1
+}
+
+prune_releases() {
+  local keep
+  keep=$(tail -n "$KEEP_RELEASES" "$HISTORY")
+  docker images --format '{{.Tag}}' "$IMAGE_REPO" | while read -r tag; do
+    [[ $tag == baseline || $tag == '<none>' ]] && continue
+    grep -qxF "$tag" <<<"$keep" || docker rmi "$IMAGE_REPO:$tag" >/dev/null 2>&1 || true
+  done
+  docker image prune -f >/dev/null 2>&1 || true
+  # History lists only releases that can still be rolled back to.
+  { grep -qx baseline "$HISTORY" && echo baseline; tail -n "$KEEP_RELEASES" "$HISTORY" | grep -vx baseline; } > "$HISTORY.tmp" || true
+  mv "$HISTORY.tmp" "$HISTORY"
+}
+
+cmd_deploy() {
+  local tarball=${1:-} tag=${2:-}
+  [[ $tag =~ ^[0-9a-f]{7,40}$ ]] || die "release tag must be a git sha"
+  [[ -f $tarball && ! -L $tarball ]] || die "tarball not found: $tarball"
+  local real; real=$(realpath -e "$tarball")
+  [[ $real == "$STAGING_DIR"/* ]] || die "tarball must be inside $STAGING_DIR"
+
+  local image=$IMAGE_REPO:$tag
+  build=$(mktemp -d /tmp/mdmlens-build.XXXXXX)   # globals: the EXIT trap needs them
+  buildlog=$(mktemp /tmp/mdmlens-build-log.XXXXXX)   # made here, not a guessable name next to $build
+  trap 'rm -rf "${build:-}" "${buildlog:-}"; docker rm -f "$SMOKE" >/dev/null 2>&1 || true' EXIT
+  tar -xzf "$real" -C "$build" --no-same-owner --no-same-permissions
+  [[ -f $build/Dockerfile ]] || die "no Dockerfile in release"
+
+  log "Building $image (first build after a dependency change takes a few minutes)"
+  if ! docker build -t "$image" "$build" > "$buildlog" 2>&1; then
+    tail -n 40 "$buildlog" | sed 's/^/    /'
+    die "docker build failed; live dashboard left untouched"
+  fi
+
+  log "Smoke-testing $image in a throwaway container"
+  docker rm -f "$SMOKE" >/dev/null 2>&1 || true
+  docker run -d --name "$SMOKE" -e DATA_DIR=/tmp/smoke-data "$image" >/dev/null
+  if ! health "$SMOKE" 60; then
+    docker logs --tail 60 "$SMOKE" 2>&1 | sed 's/^/    /' || true
+    docker rm -f "$SMOKE" >/dev/null 2>&1 || true
+    docker rmi "$image" >/dev/null 2>&1 || true
+    die "smoke test failed; live dashboard left untouched"
+  fi
+  docker rm -f "$SMOKE" >/dev/null
+
+  swap_to "$image" || { docker rmi "$image" >/dev/null 2>&1 || true; die "deploy failed; previous version is still live"; }
+  grep -vxF "$tag" "$HISTORY" > "$HISTORY.tmp" || true
+  echo "$tag" >> "$HISTORY.tmp"; mv "$HISTORY.tmp" "$HISTORY"
+  prune_releases
+  log "Deployed $tag"
+}
+
+cmd_rollback() {
+  local current target
+  current=$(tail -n 1 "$HISTORY")
+  target=$(tail -n 2 "$HISTORY" | head -n 1)
+  [[ -n $target && $target != "$current" ]] || die "no earlier release to roll back to"
+  docker image inspect "$IMAGE_REPO:$target" >/dev/null 2>&1 || die "image $IMAGE_REPO:$target no longer exists"
+  log "Rolling back $current → $target"
+  swap_to "$IMAGE_REPO:$target" || die "rollback failed"
+  sed -i '$d' "$HISTORY"
+  log "Rolled back to $target"
+}
+
+cmd_status() {
+  if exists "$CONTAINER"; then
+    docker ps -a --filter "name=^${CONTAINER}$" --format 'container: {{.Names}}  image: {{.Image}}  status: {{.Status}}  ports: {{.Ports}}'
+    if health "$CONTAINER" 4; then echo "health: OK"; else echo "health: FAILING"; fi
+  else
+    echo "container $CONTAINER does not exist"
+  fi
+  echo "releases (oldest → live):"
+  sed 's/^/  /' "$HISTORY"
+}
+
+case ${1:-} in
+  deploy)   shift; cmd_deploy "$@" ;;
+  rollback) cmd_rollback ;;
+  status)   cmd_status ;;
+  logs)     n=${2:-200}; [[ $n =~ ^[0-9]+$ ]] || die "lines must be a number"; docker logs --tail "$n" "$CONTAINER" 2>&1 ;;
+  *)        grep '^#   mdmlens-deploy' "$0" | sed 's/^#  //'; exit 2 ;;
+esac

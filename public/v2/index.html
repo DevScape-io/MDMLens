@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>MDMLens</title>
+<link rel="icon" href="/brand/mdmlens-icon-b.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/v2/theme.css">
+</head>
+<!-- This page is served at / and at /v2/ (older links), so every address in
+     it starts with a slash. -->
+<body class="mdm s-light">
+<!-- boot.js: applies the saved colour scheme and text size before first paint,
+     and lets shared/fleet.js (a plain script) hand its functions to fleet.js. -->
+<script src="/v2/boot.js"></script>
+<script src="/shared/fleet.js"></script>
+<div id="root"></div>
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<noscript><p style="padding: 24px">MDMLens needs JavaScript to show the dashboard.</p></noscript>
+<script type="module" src="/v2/app.js"></script>
+</body>
+</html>

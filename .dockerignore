@@ -1,0 +1,14 @@
+node_modules
+.git
+.gitignore
+.DS_Store
+.vscode
+.idea
+*.log
+report_download/report-data.json
+*.pdf
+Dockerfile
+.dockerignore
+SETUP.md
+__pycache__
+test

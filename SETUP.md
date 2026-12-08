@@ -1,0 +1,757 @@
+# MDMLens — Setup Guide
+## Fleet inventory for Jamf Pro
+
+---
+
+## Prerequisites
+
+| Requirement | Notes |
+|---|---|
+| **A host with Docker** | Linux or macOS with the Docker Compose plugin. On Windows: Docker Desktop with WSL, or the by-hand steps below |
+| **Jamf Pro** | 10.49 or newer (API roles and clients) |
+| **Jamf API client** | Read-only (see section 4) |
+| **Network** | The host must reach your Jamf Pro server, `sofafeed.macadmins.io` over https (Apple security feed), and your mail server and webhook host if you use notifications |
+
+MDMLens ships as a Docker image. The image carries everything it needs,
+including the headless browser that prints the PDF reports.
+
+---
+
+## 1 — Install
+
+> **Sign-in needs https or localhost.** The sign-in cookie is always marked
+> `Secure`, so browsers keep it only over `https://` or on `http://localhost`.
+> From another computer on plain `http://<server-address>:3000` you can't sign
+> in. Until your reverse proxy is in place, use an SSH tunnel from your own
+> computer: `ssh -L 3000:localhost:3000 you@your-server`, then open
+> `http://localhost:3000`.
+
+The quick way downloads the compose file and starts the published image:
+
+```bash
+curl -fsSL https://github.com/DevScape-io/MDMLens/releases/latest/download/install.sh | bash
+```
+
+Options, as environment variables in front of `bash`:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MDMLENS_DIR` | `~/mdmlens` | Where the compose file is kept |
+| `MDMLENS_PORT` | `3000` | Port the dashboard is served on |
+| `MDMLENS_VERSION` | `latest` | Image tag to run, e.g. `1.0.0`. It pins only the image; the compose file always comes from the latest release |
+
+Running the installer again keeps an existing `docker-compose.yml` (it prints a
+note instead), so changes to its `environment:` block are safe. At the end it
+prints the command that shows the setup code (section 2).
+
+Or do the same by hand: download `docker-compose.yml` from the latest release,
+then run `docker compose up -d` next to it.
+
+Settings, accounts, the device cache and the daily history all live in the
+`mdmlens-data` volume (mounted at `/data`), so they survive updates.
+
+The port is published on every interface. With the reverse proxy on the same
+host, publish it on loopback only by changing the compose file's `ports:` line
+to `"127.0.0.1:${MDMLENS_PORT:-3000}:3000"`.
+
+---
+
+## 2 — First run
+
+Open MDMLens at its **https://** address (through your reverse proxy), or at
+**http://localhost:3000** on the server itself or through the SSH tunnel above.
+The first visit asks you to create the first **owner** account, then to connect
+Jamf Pro (section 4). Everyone signs in; nothing is shown to anyone who hasn't.
+
+Setup asks for a **setup code** first, so that only someone who can read the
+server's log can claim a new install. The server prints a one-time code in its
+log at start-up:
+
+```bash
+docker compose logs mdmlens | grep -i "setup code"      # or: docker logs mdmlens
+```
+
+To choose your own instead, set `ADMIN_PASSWORD` in the compose file's
+`environment:` block before the first start; it replaces the generated code.
+Either is only a setup password and signs nobody in. Started from source with
+`node server.js` (which listens on `127.0.0.1` only), setup asks for no code.
+
+---
+
+## 3 — Updating and backing up
+
+```bash
+cd ~/mdmlens
+docker compose pull && docker compose up -d      # update to the newest image
+docker compose logs -f                           # watch the server log
+```
+
+The container restarts by itself after a reboot (`restart: unless-stopped`).
+
+Back up the data volume before an upgrade or on a schedule:
+
+```bash
+docker run --rm -v mdmlens-data:/data -v "$PWD":/backup debian:stable-slim \
+  tar czf /backup/mdmlens-data-$(date +%F).tgz -C /data .
+```
+
+### Environment variables
+
+| Variable | Meaning |
+|---|---|
+| `ADMIN_PASSWORD` | Optional setup password, asked for when the first owner account is created, instead of the setup code printed in the log. Signs nobody in |
+| `JAMF_ALLOW_SELF_SIGNED` | `true` stops MDMLens verifying Jamf Pro's certificate, for every connection (see Security Notes) |
+| `TWO_STEP_RESET` | A username: removes two-step sign-in from that account at start-up (see "Locked out") |
+| `TRUST_PROXY` | IP address(es) or CIDR ranges of your reverse proxy as the container sees it, e.g. `172.16.0.0/12` (see "Behind a reverse proxy") |
+| `NODE_EXTRA_CA_CERTS` | Path inside the container to a PEM file with your own certificate authority (mount the file too), when the mail server or webhook uses one (see "Notifications") |
+| `WEBHOOK_ALLOW_PRIVATE` | `true` lets the webhook be an address on your own network (normally refused; see Security Notes) |
+| `APPLE_SECURITY_FEED` | `off` stops MDMLens fetching the Apple security feed (see "The Health page"); a copy already stored is still used |
+| `APPLE_SECURITY_FEED_URL` | Another copy of the SOFA v2 feeds, e.g. a mirror inside your network (`https://` only) |
+| `PORT`, `HOST` | Where the server listens inside the container (3000, all interfaces) |
+| `DATA_DIR` | Where settings and caches are kept (`/data`) |
+| `PYTHON_BIN` | The Python that prints PDF reports (`/opt/venv/bin/python3` in the image, `python3` otherwise) |
+
+### Running without Docker (development)
+
+You need Node.js 22 or newer:
+
+```bash
+npm install
+DATA_DIR=./data node server.js      # http://localhost:3000, this machine only
+```
+
+Started this way the server listens on `127.0.0.1` only, and PDF reports need
+Python with Playwright and Chromium installed (set `PYTHON_BIN`); the Docker
+image has both. Run the tests with `npm test`; they set
+`APPLE_SECURITY_FEED=off` themselves and never reach the internet.
+
+### What is kept in /data
+
+`config.json` (Jamf connection and secret, settings, SMTP password, webhook
+address; 0600), `users.json` (accounts; 0600), `sessions.json`, `device-key`
+(0600), `share-links.json`, `api-tokens.json`, `access-log.jsonl`, `cache/`
+(the Jamf inventory, with names and email addresses), `history.json`,
+`alerts.json`, `notifications.json`, `apple-security.json`, and optionally
+`apple-products.json`. The README's "Data files" table says what each holds.
+Back up the whole folder and treat the backups as sensitive.
+
+---
+
+## 4 — Jamf Pro API Client Setup (admin, one time)
+
+The dashboard uses **one** Jamf Pro API client for everyone. An owner enters it
+once; everyone else signs in with their own MDMLens account and never sees the
+credentials.
+
+### In Jamf Pro → Settings → System → API Roles and Clients
+
+1. Create an **API Role** named `MDMLens Read` with:
+   - `Read Computers`
+   - `Read Mobile Devices`
+   - `Read Sites`
+
+   Optional, for the **Health** page (without one, what it covers is shown as
+   "not checked"; Jamf Pro's privilege names vary a little between versions):
+   - `Read Managed Software Updates` — OS update progress
+   - `Read Automated Device Enrollment` (older Jamf Pro: `Read Device Enrollment
+     Program Instances`) — enrollment token expiry
+   - `Read Volume Purchasing Locations` — Volume Purchasing token expiry
+   - `Read PKI` — the built-in certificate authority's expiry
+2. Create an **API Client** tied to that role, enable it, and generate a
+   **Client Secret**. Copy the Client ID and secret.
+
+### In the dashboard
+
+1. Open the dashboard. On first run you're asked to **create the first owner
+   account** (the setup code from the log, or `ADMIN_PASSWORD` if set; then a
+   name, username and a password of 12+ characters).
+2. Enter the **Jamf Pro URL**, **Client ID** and **Client Secret** (you can skip
+   this step and do it later).
+3. Finish. The server requests an OAuth token from Jamf before saving, so bad
+   credentials are rejected immediately.
+
+To change settings later, sign in as an owner and open **Admin settings**.
+Leave the secret blank to keep the stored one.
+
+### Organization, reports and tracked apps (optional)
+
+Also under **Admin settings**. These save automatically as you change them:
+
+- **Organization name** — shown in the sidebar and on PDF reports.
+- **"Reported by"** — printed on PDF reports.
+- **Fiscal year starts in** — used by the device life cycle report.
+- **Patching policy** — what counts as up to date, for macOS and for iOS /
+  iPadOS / tvOS: the newest major version (default), the newest major or the
+  one before it (N-1), or a minimum version you choose. The dashboard and the
+  PDF reports measure against it and state the target.
+- **Tracked apps** — iPhone and iPad apps, or Mac apps, to follow for
+  patching. Add each one by name and bundle ID (e.g. `com.example.forms`, or
+  `com.google.chrome` for a Mac app), choose **On** (iPhone and iPad, or Mac),
+  then choose the sites it applies to (all sites by default). Tracking a Mac app
+  makes the computer refresh ask Jamf Pro for installed applications, which
+  makes that refresh larger. An app is not expected on every device:
+  the dashboard and the Tracked Apps PDF report, of the devices that have the
+  app, how many run its target version or newer. The target is the newest
+  version installed in the fleet unless you set one on the app's row.
+
+### Jamf Setup roles (optional)
+
+For Jamf Setup, or an in-house tool that works the same way, where someone
+picks a role on a shared iPad or iPhone and the choice is written to a mobile
+device extension attribute. Under **Admin settings → Jamf Setup roles**:
+
+- **Show roles** turns the feature on.
+- **What you call the tool** is the name used in the menu, on the page and in
+  report titles (for example FirstRun or mySite). It defaults to Jamf Setup.
+- **Extension attribute that holds the role** is the attribute's name in Jamf
+  Pro. The dashboard lists the names for you if the API role has
+  `Read Mobile Device Extension Attributes`; without it, type the name.
+
+When it is on you get a page of devices by role (with a by-site table), a card
+on the overview, a Role column and filter on the mobile device list, the role
+on each device page, and a roles PDF report. The dashboard only reads roles;
+it never changes them in Jamf Pro. Turning the feature on or choosing another
+attribute re-reads every mobile device from Jamf Pro.
+
+### Reports
+
+The Reports page offers sixteen PDF reports (seventeen with Jamf Setup roles
+turned on) in four groups, each as a one-page
+Overview or a Detailed version: **Fleet** (executive summary, computers, mobile
+devices, tracked apps, sites, hardware inventory), **Security & life cycle**
+(security posture, device life cycle, FileVault, OS upgrade eligibility),
+**People** (device assignments: people with more than one device) and **Over
+time** (below). The device assignments report prints names and usernames; the
+detailed FileVault report also prints email addresses and is limited to
+owners, administrators and auditors.
+Disk sizes in the hardware inventory come from the Jamf Pro `STORAGE` inventory
+section; if your API role refuses it the report shows storage as not reported.
+The list can be searched, a report that cannot be made yet is tagged with the
+reason, and the preview shows about how many pages the PDF will run to (an
+estimate; the printed count can differ slightly).
+
+### Trends, stale devices and CSV
+
+- **Trends** — one snapshot of the fleet is saved each day in
+  `/data/history.json` (400 days are kept) and charted on the overview. The
+  **Trends report** (Reports page) prints the same measures as a PDF for the
+  last 30 days, 90 days or year; it needs at least two daily snapshots. The
+  other reports under **Over time** read the same snapshots: site comparison,
+  monthly summary, fleet growth (net change in device counts) and OS adoption.
+  OS adoption uses per-version counts that are only recorded from the version
+  that introduced it, so its history starts on the day you upgrade.
+- **Stale devices** — devices not seen for a set number of days (30 by
+  default, changed under Organization & reports) are flagged on the overview
+  and can be filtered in both device lists.
+- **CSV** — the CSV button on a device list downloads the list as filtered,
+  with the columns currently shown.
+
+> 🔐 The client secret is stored in
+>    `/data/config.json` (mode 0600) inside the Docker volume. The secret is
+>    never sent back to any browser. Access tokens are short-lived and renewed
+>    automatically.
+
+### Notifications (optional)
+
+**Admin settings → Notifications** (an Owner changes them). Nothing is sent
+until a mail server or a webhook is saved.
+
+The section is a short summary: one line each for Email, Chat channel, Links
+and time zone and Alert notices, then the scheduled reports. **Start guided
+setup** walks through them in order with directions; each line's **Set up** /
+**Change** button opens just that step. Each step saves as you go and any can
+be skipped.
+
+How to set it up:
+
+1. **Email** — enter the mail server (SMTP) name, port, security and a From
+   address, plus a username and password if the server asks for them, then
+   **Save and send a test** to your own address.
+   - Microsoft 365: `smtp.office365.com`, port 587, STARTTLS, with a mailbox
+     that has "Authenticated SMTP" allowed; or an SMTP relay (connector) with
+     the name and port your administrator gives you.
+   - Google Workspace: `smtp-relay.gmail.com`, port 587, STARTTLS, once the
+     SMTP relay service is on in the Admin console; or `smtp.gmail.com` with a
+     mailbox's address and an app password.
+   - Your own relay: its name, often port 25, security None, no username.
+2. **Chat channel** (optional) — paste the channel's webhook address
+   (`https://` only) and pick its format, then **Save and send a test message**.
+   - Microsoft Teams: in the channel choose the three dots → Workflows → "Post
+     to a channel when a webhook request is received", and copy the address it
+     shows. Format: Microsoft Teams (Workflows).
+   - Slack: at api.slack.com/apps create an app, turn on Incoming Webhooks,
+     "Add New Webhook to Workspace", pick the channel. Format: Slack-compatible.
+3. **Links and time zone** — the **Dashboard address** (e.g.
+   `https://mdmlens.example.org`) is only used for links in messages; the
+   **time zone** (a name such as `America/Chicago`) is the one schedule times
+   are in. Inside Docker the server's own is UTC, so set it. The guided setup
+   offers the address and time zone of the browser you are using.
+4. **Alert notices** — tick email (list who gets it and the time of the daily
+   email) and/or the chat channel.
+   **Which alerts, and when** (optional) — where alerts go (email and chat,
+   email only, chat only, or not sent) and how big a rise is news: a number of
+   devices **and** a percent, for every alert, and if you like a different rule
+   for some. With "a rise of 5 and 10%", 40 devices becomes news at 45, and 200
+   at 220. Smaller rises add up until together they reach it. The default (a
+   rise of 1, 0%) reports every rise.
+5. **Scheduled reports** — **Add schedule**: report, depth, site, weekly or
+   monthly, time, recipients.
+
+What each part does:
+
+- **Alert notices** — a message when a *Needs attention* alert appears or its
+  count rises above the highest count already told, for all sites. The chat
+  channel (webhook) is told after each refresh and the daily snapshot. Email is
+  one summary a day at the time you choose (08:00 unless changed, in the
+  notification time zone), sent only when something is new or has risen since
+  the last one. A count that falls and comes back (12, 11, 12) is not news: the
+  highest count told is kept until the alert clears, or for 7 days, after which
+  it comes down to the count of the day. Alerts that are turned off are left
+  out. Turning a route on sends one message on it headed "Current state".
+- **Scheduled reports** — any PDF report, weekly on a weekday or monthly on a
+  day from 1 to 28, emailed as an attachment. **Send now** sends one at once.
+  Each schedule shows when it was last sent, when it is next due, and the
+  reason if a send failed (a failed send is tried again twice, 15 minutes
+  apart). A report that came due while the server was down is sent once if the
+  server is back within 24 hours, otherwise skipped. The detailed FileVault
+  report contains names and email addresses: it goes to everyone on the list.
+
+What this means for running the server:
+
+- The container must be able to reach the mail server and the webhook host.
+  All traffic is from the server; the pages still make no outside requests.
+- A mail server or webhook whose certificate comes from your own certificate
+  authority needs that authority given to Node: mount the PEM file and set
+  `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`. Certificates are always verified.
+- The settings — including the SMTP password and the webhook address — are in
+  `/data/config.json`, and what has been sent (last send per schedule, the
+  alert counts already told) is in `/data/notifications.json`. Both are in the
+  data volume, so the usual backup covers them. Restoring an **old**
+  `notifications.json` can repeat an alert notice once; deleting it makes
+  schedules wait for their next time, and each alert notice route sends a
+  fresh "Current state" message.
+
+---
+
+## 5 — Using the Dashboard
+
+Everyone signs in first (see "Accounts and sign-in").
+
+| Page | What it shows |
+|---|---|
+| **Dashboard** | Stats tiles chosen by an owner or administrator (see "The stats dashboard and share links"); the only page an executive has |
+| **Overview** | Device counts, share on the target OS (overall, and among hardware that can run it), items needing attention, a comparison by site, trends over 30 days to a year, and the OS versions in use |
+| **Computers** / **Mobile devices** | Every device with search, filters, sortable columns and CSV export; each device has its own page |
+| **Tracked apps** | How many devices have each of your chosen apps and how many are on the target version |
+| **Health** | Security updates and time to patch, OS update progress, Jamf Pro tokens and certificates, device MDM profiles (see "The Health page") |
+| **Replacement** | Devices due for replacement from Apple release dates and OS support, and why |
+| **Roles** | Mobile devices by the role they were given (when the roles feature is on) |
+| **Reports** | PDF reports on the fleet, its health and its change over time, each as an overview or in detail |
+| **Admin settings** | Jamf connection, organization and patching policy, tracked apps, notifications, API tokens, share links, user accounts and access history (by role) |
+| **Profile** | Your password, two-step sign-in and your own access history |
+
+The **Site** picker limits every page to one Jamf site. **Refresh** fetches the
+inventory from Jamf again; otherwise the cached copy is shown. MDMLens also
+refreshes on its own once the copy is older than the interval set under Admin
+settings → Organization and reports → **Refresh from Jamf Pro automatically**
+(every 4 hours unless changed; 1, 2, 4, 8, 12 or 24 hours, or off). Colour scheme
+and text size are in the profile menu.
+
+MDMLens only reads from Jamf Pro. It never changes a device or a setting there.
+
+---
+
+## Accounts and sign-in
+
+Everything is behind sign-in with local accounts: nothing about the fleet is
+sent to anyone who hasn't signed in. Accounts have roles, can be limited to
+sites, and MDMLens keeps a history of who looked at what.
+
+> Behind a reverse proxy, set `TRUST_PROXY` (see "Behind a reverse proxy"
+> below), or every visitor appears to come from the proxy.
+
+### The first owner
+
+On a new install the sign-in page offers first-time setup, and whoever goes
+through it creates the first owner. Setup asks for the one-time setup code from
+the server's log, or `ADMIN_PASSWORD` if it is set (see section 2); five wrong
+tries pause setup from that address for 15 minutes. Once an owner exists, setup
+is gone for good.
+
+### Accounts
+
+Accounts are created by owners and administrators — nobody registers
+themselves. A new account gets a **temporary password**, shown once to whoever
+created it and never stored or logged in readable form; the person must choose
+their own at first sign-in (12+ characters; very common passwords, keyboard
+runs and their own name are refused), and can do nothing else until they
+have. A temporary password that isn't used within 7 days stops working; an
+owner or administrator resets it to issue a new one. Usernames can't be changed, and a deleted account's username can't be
+used again. Sessions end after 15 minutes without activity (an Owner can choose from 5 minutes to 8 hours under **Admin settings → Sign-out after inactivity**), and always 8 hours after signing in.
+
+### Roles
+
+| | Owner | Administrator | Viewer | Auditor | Executive |
+|---|---|---|---|---|---|
+| Stats dashboard (counts and percentages only) | all sites | their sites | their sites | all sites | their sites |
+| Change the dashboard's layout (for everyone) | yes | yes | no | no | no |
+| Devices, device pages, search, trends, reports | all sites | their sites | their sites | all sites | no |
+| Can be limited to some sites | no | yes | yes | no | yes |
+| Needs attention (alerts): see | yes | yes | no | yes | no |
+| Acknowledge / dismiss an alert | yes | yes (their sites) | no | no | no |
+| Turn an alert off for everyone | yes | no | no | no | no |
+| Detailed FileVault report | yes | yes (their sites) | no | yes | no |
+| Jamf connection, display and report settings, tracked apps: read | yes | yes (no secrets) | no | yes (no secrets) | no |
+| …change | yes | no | no | no | no |
+| Dashboard share links: make, see, revoke | yes | no | no | no | no |
+| User accounts: see the list | yes | yes (see below) | no | yes | no |
+| …create, change, reset password, delete | yes | yes, not owners or auditors (see below) | no | no | no |
+| Everyone's access history: read | yes | yes (their accounts, if site-limited) | no | yes | no |
+| …export as CSV | yes | no | no | yes | no |
+| Own password, own access history, own two-step sign-in | yes | yes | yes | yes | yes |
+| Reset someone's two-step sign-in | yes | yes (as for accounts, see below) | no | no | no |
+| Require two-step sign-in for Owners and Administrators | yes | no | no | no | no |
+
+- An **administrator** can never create, change, reset or delete an **owner**
+  or an **auditor**, or make anyone (themself included) an owner or an auditor.
+  Auditors watch what administrators do, so only an owner manages them.
+- An administrator **limited to some sites** sees and manages only accounts
+  whose sites are all inside their own, and can't give anyone a site they don't
+  have, or "all sites".
+- The last active owner can't be deleted, disabled or given another role, and
+  nobody can delete or disable their own account.
+- An **auditor** can read everything an owner can, and change nothing but
+  their own password.
+- An **executive** sees the stats dashboard and nothing else: no device, name,
+  serial number or person, ever. Every other address answers "no access", and
+  each refusal is kept in the access history. Use it for leadership and other
+  people who need the fleet's figures but not its devices.
+
+### The stats dashboard and share links
+
+**Dashboard** (in the menu for everyone; the only page an executive has) shows
+tiles of fleet statistics: device counts, the share on the patching target,
+under management, FileVault, Bootstrap token, not seen recently, tracked apps,
+devices to replace, trends over 30 days, 90 days or a year, OS versions and a
+By site table. An Owner or Administrator chooses the tiles with **Edit layout**
+(add, remove, move, wide or normal, options); there is one layout, and everyone
+who views the dashboard sees it. It is kept in `config.json` under `dashboard`.
+
+An Owner can also make a **share link** under Admin settings → Dashboard share
+links: a secret address that shows the dashboard, alone, without signing in —
+for a screen on a wall, or to send to someone. Each link has a name, can be
+limited to some sites, and stops working after 7, 30, 90 (the default) or 365
+days, or never. The full address is shown once, when it is made; MDMLens keeps
+only a fingerprint (sha256) of its secret part, in `/data/share-links.json`.
+The list shows when each link was last opened and how often; **Revoke** stops a
+link at once. Opens are kept in the access history under the link's name (once
+an hour per link and address). An address that tries many wrong links is
+paused for 15 minutes. Anyone who has a link sees what an executive for its
+sites would see — never a device — so treat it like a password, and revoke it
+when it is no longer needed.
+
+### The Health page
+
+**Health** (in the menu) shows what keeps Jamf Pro able to manage the fleet:
+
+- **Security updates** — managed Macs, iPhones and iPads that have every
+  security update Apple has released for their OS version, those missing one,
+  those missing a fix for an **actively exploited** flaw, and those on an OS
+  version Apple no longer patches (its newest update is more than 90 days older
+  than the newest of any version). Apple TVs are not counted. The list of
+  releases comes from SOFA (sofa.macadmins.io), a free feed run by the Mac
+  admins community from Apple's security notes and CISA's catalog of exploited
+  flaws. MDMLens fetches it every 12 hours from `sofafeed.macadmins.io` over
+  https — two plain downloads; nothing about your fleet is sent — and keeps a
+  small copy in `/data/apple-security.json`. The device lists have a
+  **Security updates**, **Exploited flaws unfixed** and **Update missing for**
+  column, and each device page lists the flaws by CVE number.
+- **Time to patch** — for each security release of the last six months, how
+  many days it took until 90% of managed devices had it, from the daily
+  snapshots (so it is measured from the day this version was installed on; a
+  release already past 90% then shows "or less"). A device counts once it has
+  every update of its OS version released up to that day. Follows the site
+  picker; also a dashboard tile.
+
+- **OS updates** — of the managed devices below the patching target whose
+  hardware can run it, how many have an update under way, finished but not yet
+  in inventory, failed (listed with Jamf Pro's reasons) or never sent, from Jamf
+  Pro's managed software update plans. Updates enforced another way (for
+  example a configuration profile) count as "No update sent".
+- **Jamf Pro tokens and certificates** — the Automated Device Enrollment and
+  Volume Purchasing tokens and the built-in certificate authority, with their
+  expiry dates. From 30 days ahead they appear in Needs attention (critical from
+  7 days), and so in the daily alert email and Slack or Teams notices.
+- **Device MDM profiles** — devices whose MDM profile expires within 30 days
+  (also in Needs attention, and as a filter and column on the device lists).
+
+New alerts in Needs attention from the same data: devices missing a fix for an
+actively exploited flaw (critical, listed first), devices on an OS Apple no
+longer patches, Macs with System Integrity Protection (critical), the firewall
+or Gatekeeper off, and devices low on space (under 20 GB free on a Mac, 5 GB on
+an iPhone or iPad, where an OS update may not fit). The settings count only
+Macs that report them; the Jamf Pro API role already reads them.
+
+All of it is read again with every refresh.
+
+### API tokens (read-only access for other tools)
+
+An Owner can make a token under Admin settings → **API tokens**, for a tool such
+as Power BI, Grafana or a script. A token reads, and can never change anything:
+
+```bash
+curl -H "Authorization: Bearer mdml_…" https://mdmlens.example.org/api/read/summary
+```
+
+| Address | What it answers | Scope |
+|---|---|---|
+| `/api/read/summary?site=<id>` | The stats dashboard's figures (counts, shares, by site) | Statistics |
+| `/api/read/history?days=90` | One row of counts per day and site | Statistics |
+| `/api/read/alerts` | Needs attention: id, count, level, title | Statistics |
+| `/api/read/computers` | Every computer (no email addresses) | Statistics and device lists |
+| `/api/read/mobile-devices` | Every mobile device | Statistics and device lists |
+
+Each token has a name, a scope (**statistics only**, never a device; or
+**statistics and device lists**), can be limited to some sites, and stops
+working after 30, 90 or 365 days (the default), or never. The token is shown
+once, when it is made; MDMLens keeps only its sha256 in `/data/api-tokens.json`.
+The list shows when each was last used; **Revoke** stops it at once. Uses are
+kept in the access history (once an hour per token), and an address that tries
+many wrong tokens is paused for 15 minutes, as with share links.
+
+### Two-step sign-in
+
+Anyone can add a second step to their own sign-in: after the password, a
+6-digit code from an authenticator app on their phone (Google Authenticator,
+Microsoft Authenticator, the Passwords app on an iPhone, 1Password and others).
+
+- **Turning it on** is done by the person, on their **Profile** page. MDMLens
+  shows a QR code to scan with the app, the same setup key to type by hand (and
+  a link that opens the app when the page is read on the phone itself), then asks for a
+  code from the app to prove the key arrived. Only then is it on.
+- **Recovery codes:** ten are shown once, straight after. Each signs in once
+  when the phone is not at hand. New ones can be made on the Profile page; that
+  and turning two-step sign-in off both ask for the password.
+- **Requiring it:** an Owner can tick **Require two-step sign-in for Owners
+  and Administrators** under Admin settings (off by default). Nobody is signed
+  out. Each Owner and Administrator who has not set it up, the Owner who ticked
+  the box included, is taken through setting it up at their next sign-in and
+  can do nothing else until it is done. While it is required they cannot turn
+  it off.
+- **Lost or new phone:** an Owner, or an Administrator who may manage the
+  account, opens it under **User accounts → Edit** and chooses **Reset
+  two-step sign-in**. The password alone then signs in until the person sets it
+  up again. The user list shows who has it on.
+- A wrong code counts toward the same pauses as a wrong password (below), and
+  a code cannot be used twice.
+
+The setup key is kept in `/data/users.json` (readable only by the server's
+user, like the Jamf client secret in `config.json`); recovery codes are kept
+only as hashes, like passwords. Neither is ever written to the access history
+or the log. The clock on the server must be right to within about half a
+minute, as codes depend on the time.
+
+### Site limits
+
+An administrator, viewer or executive account is for **all sites** or for a list of them
+("no site" — devices not assigned to a site — counts as one). A limited
+account only ever receives its own sites: device lists and pages, the site
+list, trends, alerts and reports. "All sites" in a report then means all of
+*their* sites, and a device elsewhere is simply "not found".
+
+### Access history
+
+Kept in `/data/access-log.jsonl` for 400 days: sign-ins, failed sign-ins (with
+the account's username; a name that isn't an account is not kept, as it is
+often a password typed into the wrong box), sign-outs, lists and device pages viewed, reports
+and CSV files downloaded, every change to settings, alerts and accounts
+(two-step sign-in turned on, turned off or reset, and sign-ins with a recovery
+code among them), and everything that was refused. Owners, administrators and auditors can read all
+of it (`GET /api/admin/access-history`); owners and auditors can also export
+it (`?format=csv`). An administrator limited to some sites sees only the
+entries of the accounts in their care (the ones in their user list) and their
+own. Everyone can read their own
+(`GET /api/me/access-history`). Entries can't be edited or deleted from the
+dashboard.
+
+Failed sign-ins pause further attempts for 15 minutes:
+
+- 5 for one username from one address. Signing in successfully clears it.
+- 20 from one address, whatever the usernames. Signing in successfully does
+  not clear it.
+- 10 for one username from anywhere. A browser that has signed in to that
+  account before (it keeps a signed cookie for 90 days) is not held by this
+  one, so someone guessing at a username can't lock its owner out of their
+  usual browser.
+
+Wrong two-step codes count as failed sign-ins, and after 5 wrong codes the
+password has to be entered again. Resetting an account's password lifts the
+pause on that username.
+
+### Behind a reverse proxy
+
+When the dashboard is reached through a reverse proxy (Traefik, nginx, …), set
+`TRUST_PROXY` to the address the proxy's connections arrive from **as the
+container sees it**. IP addresses or CIDR ranges only, comma-separated; a host
+name stops the server at start-up.
+
+- Proxy on another machine: that machine's address, e.g. `10.0.0.5`.
+- Proxy on the same host, proxying to the published port: connections arrive
+  from the Docker network's gateway, e.g. `172.18.0.1`; `172.16.0.0/12` covers
+  Docker's usual networks.
+- Proxy in a container on a Docker network (e.g. Traefik): that network's CIDR,
+  e.g. `172.18.0.0/16`, since container addresses change.
+
+Without it every visitor appears to come from the proxy: the access history
+shows the proxy's address for everyone, and five wrong passwords from anyone
+pause sign-in for everyone. If proxy headers arrive while `TRUST_PROXY` is
+unset, the server log says so once. Only the addresses you name are believed,
+so someone who reaches the port directly cannot fake theirs.
+
+Docker publishes the port on every interface, and a plain `ufw deny` does not
+work for published container ports. With the proxy on the same host, publish
+the port on loopback only: `"127.0.0.1:${MDMLENS_PORT:-3000}:3000"` in the
+compose file's `ports:`. With the proxy elsewhere, add a `DOCKER-USER` firewall
+rule. A source checkout has `deploy/restrict-port.sh <proxy-address>`, which sets
+that rule up (`status` and `remove` too); see the README's "Build on the host".
+
+### Locked out
+
+- **Forgot a password:** an owner or administrator resets it (User accounts →
+  Edit → Reset password) and passes on the temporary password.
+- **Forgot the only owner's password:** start accounts over. Stop the server,
+  move `/data/users.json` and `/data/sessions.json` aside, and start it again:
+  the sign-in page offers first-time setup, which asks for the new setup code
+  from the log (or `ADMIN_PASSWORD` if set), and the other accounts are
+  then made again. Settings and the access history are kept. Starting over this
+  way also clears two-step sign-in.
+- **An Owner lost their phone and their recovery codes:** another Owner can
+  reset it (User accounts → Edit). With no other Owner, start the server once
+  with `TWO_STEP_RESET=<username>`: two-step sign-in is removed from that
+  account alone, the password then signs in, and the change is noted in the
+  access history. Take the setting out again afterwards.
+- **"The account file could not be read":** `users.json` was damaged and has
+  been set aside as `users.json.corrupt-<time>`. First-time setup stays switched
+  off while that copy is there, so that a damaged file can't hand the dashboard
+  to whoever arrives first. Restore `users.json` from your backup, or remove
+  the `.corrupt-` copy to start again, then restart.
+
+---
+
+## 6 — Troubleshooting
+
+### "Jamf Pro's certificate could not be verified" when saving
+- Your Jamf Pro server's certificate is self-signed, expired or issued for a
+  different name. For a self-signed on-premise server, tick **Allow a
+  self-signed certificate** in the Jamf Pro connection settings and save again.
+
+### "Jamf rejected the API client credentials" when saving
+- Check the Client ID/secret, and that the API client is **enabled** in Jamf Pro
+- Make sure the Jamf Pro URL is correct (include `https://`)
+- Test from the host: `curl -I https://yourorg.jamfcloud.com`
+- Check firewall/VPN — you must be on a network that can reach Jamf Pro
+
+### Can't sign in, or the page says it needs a secure connection
+- You are on plain `http://` from another computer. Use the reverse proxy's
+  `https://` address, or an SSH tunnel to `http://localhost:3000` (section 1).
+
+### Setup asks for a setup code
+- It is in the server log: `docker compose logs mdmlens | grep -i "setup code"`.
+  If `ADMIN_PASSWORD` is set, use that instead.
+
+### OS version shows "Unknown"
+- MDMLens needs Jamf Pro 10.49 or newer. Computers come from
+  `/api/v1/computers-inventory`; mobile devices from
+  `/api/v2/mobile-devices/detail`, checked against the Classic API (see
+  "Large fleets are slow to load"). If Jamf Pro is new enough, update the
+  device's inventory in Jamf, then **Refresh**.
+
+### Model shows a raw identifier (e.g., `MacBookPro18,3`)
+- This can happen if the inventory record hasn't synced. Force an inventory
+  update via Jamf Remote or policy, then refresh the dashboard.
+
+### Large fleets are slow to load
+- Pagination fetches 500 records/page. 5,000 devices = 10 requests.
+- Mobile devices are read in pages from the Jamf Pro API
+  (`/api/v2/mobile-devices/detail`). Each refresh also reads five of them from
+  the Classic API and compares; if anything differs, that refresh falls back to
+  the Classic API, one request per device (much slower on a large fleet). Admin
+  settings → Jamf Pro connection says which way the last refresh went, the
+  server log says why, and an Owner can open `/api/debug/mobile-detail` to see
+  one record both ways.
+- While a refresh runs, the page header shows how far it has got.
+
+### Token expired / data stops loading
+- The server renews the access token before it expires and again on any 401.
+- If it still fails, the client secret may have been rotated in Jamf — an owner
+  enters the new one under **Admin settings**.
+
+### Forgot a password
+- See "Locked out" under "Accounts and sign-in".
+
+---
+
+## Project Structure
+
+```
+mdmlens/
+├── server.js            ← Express server: Jamf access, caching, API, reports
+├── lib/                 ← accounts, two-step sign-in, access history, notifications, share links, API tokens, mobile records
+├── public/
+│   ├── v2/              ← the page, served at / (see public/v2/README.md)
+│   ├── shared/          ← fleet.js (every calculation) and the Apple product table
+│   └── brand/           ← logos
+├── report_download/     ← builds and prints the PDF reports
+├── test/                ← `npm test`
+├── dist/                ← compose file and installer published with each release
+├── deploy/              ← optional build-on-host deploy workflow (advanced)
+└── Dockerfile
+```
+
+---
+
+## Security Notes
+
+- Run directly with Node, the server listens on `127.0.0.1` only. The Docker
+  image listens on all interfaces so the published port works: put it behind a
+  reverse proxy with TLS, and limit the port to that proxy (see "Behind a
+  reverse proxy").
+- Every response carries security headers: a content-security policy that only
+  allows scripts, styles and data from the dashboard itself, plus headers that
+  stop other sites framing it. Changes are accepted only from the dashboard's
+  own pages (browsers say where a request comes from), and errors never show
+  the server's internals.
+- The Docker image starts the server as the unprivileged `node` user (the
+  container starts as root only to hand `/data` to that user).
+- PDF reports are printed by headless Chromium with JavaScript off and no
+  network access: the report's fonts are inside it, and every request but the
+  report itself is refused. `Strict-Transport-Security` is left to the
+  reverse proxy that holds the certificate.
+- The shared Jamf API client secret is stored server-side only, in
+  `/data/config.json` (0600). Viewers never receive it.
+- Sign-in uses an HttpOnly, SameSite=Strict, Secure cookie (sessions end after
+  15 minutes without activity, or 8 hours); passwords are stored scrypt-hashed
+  (N=2^15, r=8, p=3; older hashes are upgraded at the next sign-in) in
+  `/data/users.json` (0600) and session tokens only
+  as hashes in `/data/sessions.json`. Wrong passwords pause sign-in (see
+  "Access history").
+- Every route under `/api` is closed by default. Only the sign-in screens,
+  `/api/status`, the share-link routes (with a valid link) and `/api/read/*`
+  (with a valid API token) answer without a signed-in account.
+- Jamf Pro's TLS certificate is verified on every request. An on-premise Jamf
+  Pro server with a self-signed certificate needs **Allow a self-signed
+  certificate** ticked in the Jamf Pro connection settings (or
+  `JAMF_ALLOW_SELF_SIGNED=true` for the whole server); MDMLens then cannot tell
+  that server from an impostor, so leave it off for Jamf Cloud. A connection
+  saved by an older version is checked like any other; if its certificate
+  can't be verified, the server log says so and an owner has to allow it.
+  Jamf Pro must be reached over `https://` (the client secret is sent to it).
+- The Jamf access token is invalidated when an owner changes or removes the
+  credentials.
+- Notifications: the SMTP password and the webhook address are stored like the
+  client secret (`/data/config.json`, 0600) and never sent back to a browser.
+  The server only connects out to the mail server and the webhook that were
+  saved. A webhook must be `https://` and on the internet: an address on this
+  server or your local network is refused (set `WEBHOOK_ALLOW_PRIVATE=true` for
+  a receiver inside your network). Emails and webhook messages leave
+  your network's control: a scheduled report goes to whoever is on its list.

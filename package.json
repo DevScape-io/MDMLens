@@ -1,0 +1,28 @@
+{
+  "name": "mdmlens",
+  "version": "1.0.0",
+  "description": "MDMLens — fleet dashboard for Jamf Pro",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DevScape-io/MDMLens.git"
+  },
+  "main": "server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test test/*.test.js",
+    "docker:build": "docker build -t mdmlens .",
+    "docker:run": "docker run --rm -d --name mdmlens -p 127.0.0.1:3000:3000 -v mdmlens-data:/data mdmlens",
+    "docker:stop": "docker stop mdmlens",
+    "docker:logs": "docker logs -f mdmlens"
+  },
+  "dependencies": {
+    "express": "^4.22.3",
+    "nodemailer": "^10.6.1",
+    "qrcode-generator": "^2.0.4"
+  }
+}

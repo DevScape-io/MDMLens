@@ -1,0 +1,37 @@
+# MDMLens — run the published image.
+#
+#   docker compose up -d
+#
+# Then open MDMLens to create the first owner account and connect Jamf Pro. Signing
+# in needs https or http://localhost (from another machine: ssh -L 3000:localhost:3000
+# <server>, then open http://localhost:3000). Creating the first owner asks for the
+# setup code printed in the log: docker compose logs mdmlens | grep "Setup code"
+# Settings and the device cache live in the mdmlens-data volume.
+# Update: docker compose pull && docker compose up -d
+
+services:
+  mdmlens:
+    image: ghcr.io/devscape-io/mdmlens:${MDMLENS_VERSION:-latest}
+    container_name: mdmlens
+    restart: unless-stopped
+    init: true
+    ports:
+      # With a reverse proxy on this same host, publish on loopback only:
+      #   - "127.0.0.1:${MDMLENS_PORT:-3000}:3000"
+      - "${MDMLENS_PORT:-3000}:3000"
+    volumes:
+      - mdmlens-data:/data
+    # Optional settings (see the README's "Configuration" section):
+    # environment:
+    #   ADMIN_PASSWORD: change-me     # your own setup code instead of the one in the log
+    #   TRUST_PROXY: 172.16.0.0/12    # the reverse proxy's address(es), IPs or CIDRs
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:3000/api/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  mdmlens-data:
+    name: mdmlens-data

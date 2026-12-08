@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Dashboard · MDMLens</title>
+<link rel="icon" href="/brand/mdmlens-icon-b.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/v2/theme.css">
+</head>
+<!-- The shared view of the stats dashboard: served by the server at
+     /share/<token> only, for a link an Owner made. No shell and no sign-in;
+     share.js reads the numbers from /api/share/<token>/dashboard. -->
+<body class="mdm s-light">
+<script src="/v2/boot.js"></script>
+<script src="/shared/fleet.js"></script>
+<div id="root"></div>
+<noscript><p style="padding: 24px">The dashboard needs JavaScript.</p></noscript>
+<script type="module" src="/v2/share.js"></script>
+</body>
+</html>
