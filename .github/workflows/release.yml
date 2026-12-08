@@ -19,7 +19,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # VERSION is normally filled in by `git archive` (export-subst). A plain
       # checkout still has the placeholder, so stamp it the same way here.
@@ -31,7 +31,7 @@ jobs:
           want="v$(node -p 'require("./package.json").version')"
           [ "$GITHUB_REF_NAME" = "$want" ] || { echo "tag $GITHUB_REF_NAME does not match package.json ($want)"; exit 1; }
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
 

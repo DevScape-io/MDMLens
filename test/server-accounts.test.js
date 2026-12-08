@@ -18,6 +18,13 @@ const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
+// What /api/status calls this build: 'dev' in a plain checkout, the commit's first
+// 12 hex digits when VERSION was stamped (git archive, the release workflow).
+const BUILD = (() => {
+  const sha = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim().split(/\s+/)[0];
+  return /^[0-9a-f]{12,40}$/.test(sha) ? sha.slice(0, 12) : 'dev';
+})();
+const RELEASE = require('../package.json').version;
 const CACHE_VERSION = Number(/const CACHE_VERSION = (\d+);/.exec(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8'))[1]);
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -255,7 +262,7 @@ describe('one server, from an open-mode config to accounts in use', () => {
   test('upgrade: a config that says open mode starts signed-in-only, with first-time setup', async () => {
     const r = await call(anyone, 'GET', '/api/status');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.json, { accessMode: 'accounts', signedIn: false, setupRequired: true, version: 'dev', release: '1.0.0', orgName: 'Example Org', setupNeedsAdminPassword: false, setupCodeFrom: '', setupBlocked: false });
+    assert.deepEqual(r.json, { accessMode: 'accounts', signedIn: false, setupRequired: true, version: BUILD, release: RELEASE, orgName: 'Example Org', setupNeedsAdminPassword: false, setupCodeFrom: '', setupBlocked: false });
     assert.equal(r.headers['cache-control'], 'no-store');
     for (const [method, p, body] of [...DATA_ROUTES, ...ADMIN_ROUTES]) {
       const res = await call(anyone, method, p, body);
@@ -389,7 +396,7 @@ describe('one server, from an open-mode config to accounts in use', () => {
   // ── Signed out ─────────────────────────────────────────────────────────────
   test('signed out: status gives the sign-in screen its fields and nothing about the fleet', async () => {
     const r = await call(anyone, 'GET', '/api/status');
-    assert.deepEqual(r.json, { accessMode: 'accounts', signedIn: false, setupRequired: false, version: 'dev', release: '1.0.0', orgName: 'Example Org' });
+    assert.deepEqual(r.json, { accessMode: 'accounts', signedIn: false, setupRequired: false, version: BUILD, release: RELEASE, orgName: 'Example Org' });
     assert.equal(r.headers['cache-control'], 'no-store');
   });
 
@@ -1114,7 +1121,7 @@ describe('first-time setup', () => {
     const server = await start(newDataDir({ fleet: false }));
     const who = actor();
     const status = await request(server, who, 'GET', '/api/status');
-    assert.deepEqual(status.json, { accessMode: 'accounts', signedIn: false, setupRequired: true, version: 'dev', release: '1.0.0', orgName: 'Example Org', setupNeedsAdminPassword: false, setupCodeFrom: '', setupBlocked: false });
+    assert.deepEqual(status.json, { accessMode: 'accounts', signedIn: false, setupRequired: true, version: BUILD, release: RELEASE, orgName: 'Example Org', setupNeedsAdminPassword: false, setupCodeFrom: '', setupBlocked: false });
     const early = await request(server, who, 'POST', '/api/auth/login', { username: 'first', password: first.password });
     assert.equal(early.status, 409);
     assert.equal(early.json.setupRequired, true);
