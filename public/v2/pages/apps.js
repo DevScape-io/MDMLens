@@ -161,7 +161,7 @@ async function render(ctx) {
   /* ── Devices on an older version ── */
   function older() {
     const csv = outdated.length ? h('button', { type: 'button', class: ['btn', phone && 'btn-touch'], dataset: { act: 'csv' }, onclick: () => downloadCsv({
-      name: `tracked-app-${a.bundleId.replace(/[^a-z0-9.-]+/g, '-')}-older-versions`, kind: 'apps-csv',
+      name: `tracked-app-${a.bundleId.replace(/[^a-z0-9.-]+/gi, '-')}-older-versions`, kind: 'apps-csv',
       header: ['Device', 'Serial number', 'Installed version', a.targetSet ? 'Target version' : 'Latest version', 'Model', 'OS', 'Site'],
       rows: outdated.map(({ device: d, version }) => [d.name || '', d.serialNumber || '', version, a.target || '', modelOf(d), fleet.osLabel(d), siteName(fleet.siteKey(d))]),
     }) }, icon('download', 16), 'CSV') : null;

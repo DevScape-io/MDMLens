@@ -15,7 +15,12 @@ test('normalizeRequirements cleans what an admin sent and names each requirement
   const list = R.normalizeRequirements([FALCON, SPLASHTOP, WIFI, { ...SPLASHTOP, platform: 'mobile' },
     { kind: 'attribute', platform: 'mac', check: { attribute: 'Asset tag', match: 'any', value: 'ignored' } }]);
   assert.deepEqual(list.map(r => r.id), ['crowdstrike-falcon', 'splashtop-streamer', 'wi-fi', 'splashtop-streamer-2', 'asset-tag']);
-  assert.equal(list[0].bundleId, 'com.crowdstrike.falcon.app');
+  // Bundle IDs keep the case typed in, and are matched ignoring case.
+  assert.equal(list[0].bundleId, 'com.crowdstrike.falcon.App');
+  assert.equal(list[1].bundleId, 'com.splashtop.Splashtop-Streamer');
+  assert.deepEqual([...R.needsOf(list, 'mac').apps], ['com.crowdstrike.falcon.app', 'com.splashtop.splashtop-streamer']);
+  const mac = { id: 1, mdmManaged: true, siteId: '1', applications: [{ bundleId: 'com.splashtop.splashtop-streamer', version: '3.7' }] };
+  assert.equal(F.reqResult(list[1], mac).state, 'met');
   assert.deepEqual(list[0].check, { attribute: 'Falcon Status', match: 'is', value: 'Running' });
   assert.deepEqual(list[2].sites, ['1']);
   assert.deepEqual(list[4].check, { attribute: 'Asset tag', match: 'any' });

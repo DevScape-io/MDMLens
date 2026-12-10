@@ -28,7 +28,7 @@ export default { render };
 
 const FY_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const VERSION_RE = /^\d{1,5}(\.\d{1,5}){0,3}$/;
-const BUNDLE_RE = /^[a-z0-9][a-z0-9._-]{1,200}$/;
+const BUNDLE_RE = /^[a-z0-9][a-z0-9._-]{1,200}$/i;   // kept as typed, matched ignoring case
 const MAX_APPS = 50;
 // The roles as the Add user and Edit user dialogs describe them, in the design's order.
 const ROLE_INFO = [
@@ -468,10 +468,10 @@ function appsCard(S) {
   const newPlatform = field({ label: 'On', tag: 'select', disabled: ro, touch: phone, id: 'set-app-platform',
     children: [h('option', { value: 'mobile' }, 'iPhone and iPad'), h('option', { value: 'mac' }, 'Mac')] });
   function add() {
-    const bundleId = newBundle.input.value.trim().toLowerCase(), name = newName.input.value.trim() || bundleId;
+    const bundleId = newBundle.input.value.trim(), name = newName.input.value.trim() || bundleId;
     if (!bundleId) { say("Enter the app's bundle ID."); newBundle.input.focus(); return; }
     if (!BUNDLE_RE.test(bundleId)) return say(`"${bundleId}" doesn't look like a bundle ID (e.g. com.example.app).`);
-    if (apps.some(a => a.bundleId.toLowerCase() === bundleId)) return say('That bundle ID is already tracked.');
+    if (apps.some(a => a.bundleId.toLowerCase() === bundleId.toLowerCase())) return say('That bundle ID is already tracked.');
     if (apps.length >= MAX_APPS) return say(`Track at most ${MAX_APPS} apps.`);
     say('');
     apps.push({ name, bundleId, ...(newPlatform.input.value === 'mac' ? { platform: 'mac' } : {}) });
@@ -594,7 +594,7 @@ function requirementsCard(S) {
       const k = kind.input.value, err = text => { setChildren(slot, message('error', text)); return null; };
       const out = { ...(r?.id ? { id: r.id } : {}), name: name.input.value.trim(), platform: platform.input.value, kind: k === 'running' ? 'app' : k };
       if (k === 'app' || k === 'running') {
-        out.bundleId = bundle.input.value.trim().toLowerCase();
+        out.bundleId = bundle.input.value.trim();
         if (!out.bundleId) { bundle.input.focus(); return err("Enter the app's bundle ID."); }
         if (!BUNDLE_RE.test(out.bundleId)) { bundle.input.focus(); return err(`"${out.bundleId}" doesn't look like a bundle ID (e.g. com.example.app).`); }
         const v = minVersion.input.value.trim();

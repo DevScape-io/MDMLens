@@ -273,12 +273,13 @@ function normalizeTrackedApps(list) {
   const seen = new Set();
   const out = [];
   for (const raw of list) {
-    const bundleId = String(raw?.bundleId || '').trim().toLowerCase();
+    // Kept as typed (com.splashtop.Splashtop-Streamer); matched ignoring case.
+    const bundleId = String(raw?.bundleId || '').trim();
     const name = String(raw?.name || '').trim().slice(0, 80) || bundleId;
     if (!bundleId) continue;
-    if (!/^[a-z0-9][a-z0-9._-]{1,200}$/.test(bundleId)) throw new Error(`"${bundleId}" doesn't look like a bundle ID (e.g. com.example.app)`);
-    if (seen.has(bundleId)) continue;
-    seen.add(bundleId);
+    if (!/^[a-z0-9][a-z0-9._-]{1,200}$/i.test(bundleId)) throw new Error(`"${bundleId}" doesn't look like a bundle ID (e.g. com.example.app)`);
+    if (seen.has(bundleId.toLowerCase())) continue;
+    seen.add(bundleId.toLowerCase());
     const sites = [...new Set((Array.isArray(raw?.sites) ? raw.sites : []).map(x => String(x).trim()))];
     if (sites.length > 500 || sites.some(x => !/^-?\d{1,10}$/.test(x))) throw new Error(`The site list for "${name}" isn't valid`);
     const targetVersion = String(raw?.targetVersion ?? '').trim();
@@ -1551,10 +1552,11 @@ function describeDisplayChange(a, b) {
   if (JSON.stringify(a.roleTool) !== JSON.stringify(b.roleTool)) {
     out.push(`device roles to ${b.roleTool.enabled ? `on ("${b.roleTool.name}", attribute "${b.roleTool.attribute}")` : 'off'}`);
   }
-  const was = new Map(a.trackedApps.map(x => [x.bundleId, x])), now = new Map(b.trackedApps.map(x => [x.bundleId, x]));
-  const added = b.trackedApps.filter(x => !was.has(x.bundleId)).map(x => x.name);
-  const removed = a.trackedApps.filter(x => !now.has(x.bundleId)).map(x => x.name);
-  const edited = b.trackedApps.filter(x => was.has(x.bundleId) && JSON.stringify(was.get(x.bundleId)) !== JSON.stringify(x)).map(x => x.name);
+  const key = x => x.bundleId.toLowerCase();
+  const was = new Map(a.trackedApps.map(x => [key(x), x])), now = new Map(b.trackedApps.map(x => [key(x), x]));
+  const added = b.trackedApps.filter(x => !was.has(key(x))).map(x => x.name);
+  const removed = a.trackedApps.filter(x => !now.has(key(x))).map(x => x.name);
+  const edited = b.trackedApps.filter(x => was.has(key(x)) && JSON.stringify(was.get(key(x))) !== JSON.stringify(x)).map(x => x.name);
   if (added.length) out.push(`tracked apps added: ${added.join(', ')}`);
   if (removed.length) out.push(`tracked apps removed: ${removed.join(', ')}`);
   if (edited.length) out.push(`tracked apps changed: ${edited.join(', ')}`);
@@ -1622,7 +1624,7 @@ app.put('/api/admin/display', requireCan('configure'), (req, res) => {
   saveConfig();
   // Each device cache only holds the apps of its platform that were tracked
   // when it was built (which sites an app applies to doesn't matter to it).
-  const ids = (list, mac) => list.filter(a => (a.platform === 'mac') === mac).map(a => a.bundleId).sort().join('\n');
+  const ids = (list, mac) => list.filter(a => (a.platform === 'mac') === mac).map(a => a.bundleId.toLowerCase()).sort().join('\n');
   // …and only what the compliance requirements of its platform checked then.
   const needsChanged = p => requirementsLib.needsKey(next.requirements, p) !== requirementsLib.needsKey(current.requirements, p);
   const macAppsChanged = ids(next.trackedApps, true) !== ids(current.trackedApps, true) || needsChanged('mac');
@@ -1799,7 +1801,7 @@ async function getComputers(force = false) {
     // Installed apps only when a Mac app is tracked or required: the section is
     // large. Profiles and extension attributes only when a requirement checks them.
     const needs = requirementsLib.needsOf(displaySettings().requirements, 'mac');
-    const macApps = new Set([...displaySettings().trackedApps.filter(a => a.platform === 'mac').map(a => a.bundleId), ...needs.apps]);
+    const macApps = new Set([...displaySettings().trackedApps.filter(a => a.platform === 'mac').map(a => a.bundleId.toLowerCase()), ...needs.apps]);
     const extras = [...(macApps.size ? ['APPLICATIONS'] : []), ...(needs.profiles.size ? ['CONFIGURATION_PROFILES'] : []), ...(needs.attributes.size ? ['EXTENSION_ATTRIBUTES'] : [])];
     let raw, gotExtras = extras.length > 0;
     try {
@@ -2009,7 +2011,7 @@ function mobileFetchSettings() {
   return {
     // Admin-configured apps to track or require, matched by bundle ID (exact,
     // case-insensitive) so unrelated apps with similar names are never counted.
-    tracked: new Set([...displaySettings().trackedApps.filter(a => a.platform !== 'mac').map(a => a.bundleId), ...needs.apps]),
+    tracked: new Set([...displaySettings().trackedApps.filter(a => a.platform !== 'mac').map(a => a.bundleId.toLowerCase()), ...needs.apps]),
     // The role extension attribute, when the admin has turned that on.
     roleAttr: roleTool.enabled ? roleTool.attribute.toLowerCase() : '',
     // What the compliance requirements check: profiles and extension attributes.
@@ -2313,7 +2315,7 @@ app.get('/api/mobile-devices/:id', async (req, res) => {
     }
     let apps = md.applications?.application ?? md.applications ?? [];
     if (!Array.isArray(apps)) apps = apps ? [apps] : [];
-    const tracked = new Set(displaySettings().trackedApps.map(a => a.bundleId));
+    const tracked = new Set(displaySettings().trackedApps.map(a => a.bundleId.toLowerCase()));
     const bool = v => (v === true || v === 'true' ? true : (v === false || v === 'false' ? false : null));
     const num = v => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
 
