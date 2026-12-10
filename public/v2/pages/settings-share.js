@@ -1,4 +1,4 @@
-/* Admin settings → Dashboard share links (Owners only: can('configure')).
+/* Settings → Shared dashboards (Owners only: can('configure')).
 
    A share link opens the stats dashboard, and nothing else, without signing in:
    for a screen on a wall, or to send to someone once. Made with
@@ -116,7 +116,7 @@ export function shareLinksCard(S) {
   draw();
   load();
   return h('section', { class: 'card', 'aria-labelledby': 'share-h', id: 'share-card' },
-    h('div', { class: 'admin-head' }, h('div', h('h2', { class: 'h2', id: 'share-h' }, 'Dashboard share links'),
+    h('div', { class: 'admin-head' }, h('div', h('h2', { class: 'h2', id: 'share-h' }, 'Shared dashboards'),
       h('div', { class: 'sub', style: 'margin-top: 2px' }, phone ? 'The dashboard without signing in, for a wall screen or one person.'
         : 'A secret link shows the dashboard, and nothing else, without signing in: for a screen on a wall, or to send to someone. Revoke it when it is no longer needed.')),
     h('button', { type: 'button', class: ['btn btn-primary', S.touch], id: 'share-make', style: phone ? 'flex: 1 1 100%' : null, onclick: make }, 'Make a link')),

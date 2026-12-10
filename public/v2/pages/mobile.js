@@ -24,8 +24,8 @@ async function render(ctx) {
     ctx.setHeader({ sub: '', refresh: false, actions: null });
     return emptyState({
       title: 'No fleet data yet',
-      text: 'MDMLens is not connected to Jamf Pro. An administrator can add the connection in Admin settings.',
-      action: can('readSettings') ? { label: 'Open Admin settings', href: '#/settings', primary: true } : null,
+      text: 'MDMLens is not connected to Jamf Pro. An administrator can add the connection in Settings.',
+      action: can('readSettings') ? { label: 'Open Settings', href: '#/settings/jamf', primary: true } : null,
     });
   }
   const f = await loadFleet();
@@ -117,7 +117,7 @@ async function render(ctx) {
   /* ── Tracked apps ── */
   function appsSection() {
     const apps = settings.trackedApps().filter(spec => fleet.appPlatform(spec) === 'mobile').map(spec => fleet.appStats(spec, M, f.mobile));
-    const manage = can('configure') && !phone ? h('a', { class: 'link', href: '#/settings' }, 'Manage tracked apps') : null;
+    const manage = can('configure') && !phone ? h('a', { class: 'link', href: '#/settings/apps' }, 'Manage tracked apps') : null;
     return h('section', { 'aria-labelledby': 'm-apps-h', style: `display: flex; flex-direction: column; gap: ${phone ? 10 : 12}px` },
       h('div', { style: 'display: flex; align-items: baseline; gap: 10px' }, h('h2', { class: 'h2', id: 'm-apps-h', style: 'flex-grow: 1' }, 'Tracked apps'), manage),
       apps.length ? h('div', { class: 'lists-apps' }, apps.map(a => {
@@ -130,8 +130,8 @@ async function render(ctx) {
             h('span', { style: { width: `${(a.installed ? a.latestCount / a.installed * 100 : 0).toFixed(1)}%` } })),
           h('div', { class: 'label' }, a.installed ? `On ${on} · ${fmt(a.installed)} installed` : 'Not installed here'));
       })) : h('div', { class: 'card card-pad sub' }, can('configure')
-        ? 'No iPhone or iPad apps are tracked yet. Add apps by bundle ID under Admin settings.'
-        : 'No iPhone or iPad apps are tracked yet. An administrator can add apps by bundle ID under Admin settings.'));
+        ? 'No iPhone or iPad apps are tracked yet. Add apps by bundle ID under Settings → Tracked apps.'
+        : 'No iPhone or iPad apps are tracked yet. An administrator can add apps by bundle ID under Settings → Tracked apps.'));
   }
 
   /* ── The list ── */

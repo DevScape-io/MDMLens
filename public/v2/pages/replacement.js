@@ -24,8 +24,8 @@ async function render(ctx) {
     ctx.setHeader({ sub: '', refresh: false, actions: null });
     return emptyState({
       title: 'No fleet data yet',
-      text: 'MDMLens is not connected to Jamf Pro. An administrator can add the connection in Admin settings.',
-      action: can('readSettings') ? { label: 'Open Admin settings', href: '#/settings', primary: true } : null,
+      text: 'MDMLens is not connected to Jamf Pro. An administrator can add the connection in Settings.',
+      action: can('readSettings') ? { label: 'Open Settings', href: '#/settings/jamf', primary: true } : null,
     });
   }
   const f = await loadFleet();
@@ -73,7 +73,7 @@ async function render(ctx) {
 
   const policy = h('div', { class: 'sub' },
     `Measured against the patching target: ${macTarget} for computers and ${iosTarget} for mobile devices. A device is listed when its model cannot run a version that meets it. `,
-    can('configure') ? h('a', { class: 'link', href: '#/settings' }, 'Change the target in Admin settings') : null);
+    can('configure') ? h('a', { class: 'link', href: '#/settings/updates' }, 'Change the target in Settings') : null);
 
   if (!rows.length) {
     return h('div', { class: 'stack', dataset: { page: 'replacement' } }, banners, cards,

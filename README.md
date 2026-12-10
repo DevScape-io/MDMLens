@@ -18,7 +18,7 @@
 6. [Connecting Jamf Pro](#connecting-jamf-pro)
 7. [Configuration](#configuration)
    - [Environment variables](#environment-variables)
-   - [Admin settings](#admin-settings)
+   - [Settings](#settings)
    - [Data files](#data-files)
 8. [Using MDMLens](#using-mdmlens)
 9. [Accounts, roles and access](#accounts-roles-and-access)
@@ -205,8 +205,8 @@ for no setup code. PDF reports also need Python with Playwright and Chromium
 3. **Create the first owner account**: the setup code, a name, a username and a
    password of 12 or more characters.
 4. **Connect Jamf Pro** (next section). You can skip this and do it later
-   under **Admin settings**.
-5. Create the other accounts under **Admin settings → User accounts**.
+   under **Settings → Jamf Pro**.
+5. Create the other accounts under **Settings → Accounts**.
 
 > **Why a setup code?** Until the first owner exists, whoever completes setup
 > owns the install. The code (or `ADMIN_PASSWORD`) means only someone who can
@@ -246,7 +246,7 @@ for no setup code. PDF reports also need Python with Playwright and Chromium
 Enter the **Jamf Pro URL** (it must be `https://`), the **client ID** and the
 **client secret**. MDMLens requests a token before saving, so wrong
 credentials are refused straight away. To change them later, an owner opens
-**Admin settings**. Leave the secret blank to keep the stored one.
+**Settings → Jamf Pro**. Leave the secret blank to keep the stored one.
 
 For an on-premise server with a self-signed certificate, tick **Allow a
 self-signed certificate** (see [Security](#security) before you do).
@@ -275,7 +275,7 @@ Large fleets are read 500 records at a time.
 
 ## Configuration
 
-Most settings live in the page under **Admin settings** and save as you
+Most settings live in the page under **Settings** and save as you
 change them. Environment variables cover only what has to be known before the
 server starts.
 
@@ -297,21 +297,28 @@ Set these in the compose file's `environment:` block.
 | `DATA_DIR` | `/data` | Where everything is kept |
 | `PYTHON_BIN` | `/opt/venv/bin/python3` in Docker, `python3` otherwise | The Python that prints PDF reports |
 
-### Admin settings
+### Settings
 
-| Section | What it controls | Who can change it |
-|---|---|---|
-| **Jamf Pro connection** | URL, client ID, secret, self-signed certificate | Owner |
-| **Organization and reports** | Organization name, "Reported by", fiscal year start, stale-device threshold (30 days by default), automatic refresh interval (1/2/4/8/12/24 hours or off, 4 by default) | Owner |
-| **Patching policy** | Up-to-date target for macOS and for iOS/iPadOS/tvOS | Owner |
-| **Tracked apps** | Apps by name and bundle ID, iPhone and iPad or Mac, their sites and optional target versions | Owner |
-| **Compliance requirements** | What every Mac or every iPhone and iPad must have: apps, apps that are running, configuration profiles, extension attribute values; their sites | Owner |
-| **Jamf Setup roles** | Turn on, what you call the tool, the extension attribute that holds the role | Owner |
-| **Notifications** | Email, chat channel, links and time zone, alert notices and which alerts go where, scheduled reports | Owner |
-| **API tokens** | Make, list and revoke read-only tokens for other tools | Owner |
-| **Dashboard share links** | Make, list and revoke links | Owner |
-| **User accounts** | Create, edit, reset, disable, delete. Require two-step sign-in | Owner, Administrator (limited) |
-| **Access history** | Read and export | Owner, Administrator, Auditor |
+Settings has a sidebar of sections in five groups, with a **Find a setting**
+box. Each section has its own address (`#/settings/apps`, for example), so
+other pages link straight to the one they mean. On a phone the list comes
+first.
+
+| Group | Section | What it controls | Who can change it |
+|---|---|---|---|
+| Workspace | **Jamf Pro** | URL, client ID, secret, self-signed certificate | Owner |
+| Workspace | **Organization** | Organization name, "Reported by", fiscal year start, stale-device threshold (30 days by default), automatic refresh interval (1/2/4/8/12/24 hours or off, 4 by default) | Owner |
+| Fleet standards | **Update targets** | Up-to-date target for macOS and for iOS/iPadOS/tvOS | Owner |
+| Fleet standards | **Tracked apps** | Apps by name and bundle ID, iPhone and iPad or Mac, their sites and optional target versions | Owner |
+| Fleet standards | **Compliance baseline** | What every Mac or every iPhone and iPad must have: apps, apps that are running, configuration profiles, extension attribute values; their sites | Owner |
+| Fleet standards | **Device roles** | Turn on, what you call the tool (Jamf Setup, for one), the extension attribute that holds the role | Owner |
+| Alerts and reports | **Alert delivery** | Email, chat channel, links and time zone, alert notices and which alerts go where | Owner |
+| Alerts and reports | **Scheduled reports** | PDF reports emailed weekly or monthly | Owner |
+| People and security | **Accounts** | Create, edit, reset, disable, delete | Owner, Administrator (limited) |
+| People and security | **Sign-in security** | Require two-step sign-in; sign-out after inactivity | Owner |
+| People and security | **Activity log** | The access history: read and export | Owner, Administrator, Auditor |
+| Sharing and API | **Shared dashboards** | Make, list and revoke dashboard share links | Owner |
+| Sharing and API | **API tokens** | Make, list and revoke read-only tokens for other tools | Owner |
 
 Administrators and auditors can **read** the configuration sections but not
 change them. Secrets are never shown to anyone.
@@ -355,7 +362,7 @@ directory.
 | **Replacement** | Devices due for replacement and why |
 | **Roles** | Mobile devices by Jamf Setup role (when turned on) |
 | **Reports** | PDF reports with a page-count estimate |
-| **Admin settings** | See [Admin settings](#admin-settings) |
+| **Settings** | See [Settings](#settings) |
 | **Profile** | Your password, two-step sign-in, your own access history |
 
 - **Site picker:** limits every page to one Jamf site.
@@ -375,7 +382,7 @@ directory.
 Everyone signs in with a local account. Nobody registers themselves: owners
 and administrators create accounts. A new account gets a **temporary
 password**, shown once. The person must replace it at first sign-in, and it
-stops working after 7 days if unused. Sessions end after 15 minutes without activity (an Owner can choose from 5 minutes to 8 hours under **Admin settings → Sign-out after inactivity**), and always 8 hours after signing in.
+stops working after 7 days if unused. Sessions end after 15 minutes without activity (an Owner can choose from 5 minutes to 8 hours under **Settings → Sign-in security**), and always 8 hours after signing in.
 
 **Password rules:** 12 or more characters. Very common passwords, keyboard
 runs and the person's own name are refused.
@@ -481,7 +488,7 @@ to a site, and the page estimates its length before you download it.
 
 ## Notifications
 
-**Admin settings → Notifications** has a guided setup. Nothing is sent until a
+**Settings → Alert delivery** has a guided setup. Nothing is sent until a
 mail server or webhook is saved, and each step can send a test.
 
 | Step | Notes |
@@ -718,9 +725,9 @@ once with `sudo bash deploy/install.sh`. `sudo bash deploy/restrict-port.sh
 | "Jamf rejected the API client credentials" | Check the client ID and secret, that the client is **enabled**, and the URL (with `https://`). From the host: `curl -I https://yourorg.jamfcloud.com` |
 | Sign-in page says it needs a secure connection, or a right password leads back to sign-in | You are on plain `http://` from another computer. Use the proxy's `https://` address, or an SSH tunnel to `http://localhost:3000` (see [Installation](#installation)) |
 | Setup asks for a setup code | Find it in the log: `docker compose logs mdmlens \| grep -i "setup code"`. If `ADMIN_PASSWORD` is set, use that |
-| Data stops loading | The client secret was rotated in Jamf Pro. An owner enters the new one under **Admin settings** |
+| Data stops loading | The client secret was rotated in Jamf Pro. An owner enters the new one under **Settings → Jamf Pro** |
 | OS version shows "Unknown" | Jamf Pro is older than 10.49, or the inventory record is incomplete. Update inventory in Jamf, then **Refresh** |
-| Mobile devices load slowly | The five-device check against the Classic API found a difference, so that refresh read every device from the Classic API. **Admin settings → Jamf Pro connection** says which way the last refresh went, the log says why, and an owner can open `/api/debug/mobile-detail` |
+| Mobile devices load slowly | The five-device check against the Classic API found a difference, so that refresh read every device from the Classic API. **Settings → Jamf Pro** says which way the last refresh went, the log says why, and an owner can open `/api/debug/mobile-detail` |
 | Model shows a raw identifier (`MacBookPro18,3`) | The inventory record hasn't synced. Update inventory in Jamf, then **Refresh** |
 | Every visitor has the same address in the access history | `TRUST_PROXY` isn't set |
 | Schedules run at the wrong hour | Set the time zone under **Notifications → Links and time zone** |

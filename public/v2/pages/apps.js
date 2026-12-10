@@ -31,7 +31,7 @@ async function render(ctx) {
   const siteName = k => scope.name(k, f.sites);
   const mac = fleet.appPlatform(spec) === 'mac';
   const banners = fleetBanners(f, ctx, [mac ? 'computers' : 'mobile']);
-  const manage = can('configure') ? h('a', { class: 'link', href: '#/settings', dataset: { act: 'manage-apps' } }, 'Manage tracked apps') : null;
+  const manage = can('configure') ? h('a', { class: 'link', href: '#/settings/apps', dataset: { act: 'manage-apps' } }, 'Manage tracked apps') : null;
 
   /* ── Nothing tracked ── */
   if (!specs.length) {
@@ -40,9 +40,9 @@ async function render(ctx) {
     return h('div', { class: 'stack', dataset: { page: 'apps' } }, banners, emptyState({
       title: 'No apps are tracked yet',
       text: can('configure')
-        ? 'Add your iPhone, iPad or Mac apps in Admin settings, under Tracked apps, to see how well patched they are.'
-        : 'An administrator can add iPhone, iPad or Mac apps under Admin settings, Tracked apps.',
-      action: can('configure') ? { label: 'Manage tracked apps', href: '#/settings', primary: true } : null,
+        ? 'Add your iPhone, iPad or Mac apps under Settings → Tracked apps to see how well patched they are.'
+        : 'An administrator can add iPhone, iPad or Mac apps under Settings → Tracked apps.',
+      action: can('configure') ? { label: 'Manage tracked apps', href: '#/settings/apps', primary: true } : null,
     }));
   }
 

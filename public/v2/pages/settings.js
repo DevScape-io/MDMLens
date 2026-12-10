@@ -1,4 +1,8 @@
-/* Admin settings (#/settings).
+/* Settings (#/settings and #/settings/<section>).
+
+   A sidebar of sections in groups (SECTIONS below), and one section beside it;
+   on a phone, the list first and a section on its own. #/access-history is the
+   Activity log section under its old address.
 
    Server settings (Jamf Pro connection, organization and reports, patching
    policy, Jamf Setup roles, tracked apps, notifications (settings-notify.js),
@@ -12,7 +16,7 @@
 
    PUT/DELETE /api/admin/config for the connection, PUT /api/admin/display
    with only the changed field for everything that saves by itself. */
-import { h, chip, busy, toast, message, modal, confirmDialog, setChildren } from '../ui.js';
+import { h, icon, chip, busy, toast, message, modal, confirmDialog, setChildren } from '../ui.js';
 import { api } from '../api.js';
 import { state, can, user, roleLabel, siteLimit, ROLE_LABELS } from '../state.js';
 import { loadStatus, loadSites, loadFleet, refreshAll, settings, scope } from '../data.js';
@@ -46,15 +50,111 @@ const quiet = err => err && (err.signInRequired || err.mustChangePassword);
 const soft = (promise, fallback) => promise.catch(err => { if (quiet(err)) throw err; return fallback; });
 const firstName = name => String(name || '').trim().split(/\s+/)[0] || 'They';
 
+/* ── The sections, in the order the sidebar lists them ───────────
+   need: what can() an account needs to see the section (the server decides
+   again). words: other names people search for. cards: what the section shows.
+   ro: a server setting, read-only without can('configure'). */
+const SECTIONS = [
+  { group: 'Workspace', items: [
+    { id: 'jamf', label: 'Jamf Pro', need: 'readSettings', ro: true, words: 'connection api client url certificate self-signed', cards: S => [S.connSlot] },
+    { id: 'organization', label: 'Organization', need: 'readSettings', ro: true, words: 'name report footer fiscal year logo', cards: S => [orgCard(S)] },
+  ] },
+  { group: 'Fleet standards', items: [
+    { id: 'updates', label: 'Update targets', need: 'readSettings', ro: true, words: 'patching policy os version up to date grace', cards: S => [patchCard(S)] },
+    { id: 'apps', label: 'Tracked apps', need: 'readSettings', ro: true, words: 'bundle id target version iphone ipad mac', cards: S => [appsCard(S)] },
+    { id: 'compliance', label: 'Compliance baseline', need: 'readSettings', ro: true, words: 'requirements required apps running profile extension attribute crowdstrike', cards: S => [requirementsCard(S)] },
+    { id: 'roles', label: 'Device roles', need: 'readSettings', ro: true, words: 'jamf setup roles extension attribute', cards: S => [rolesCard(S)] },
+  ] },
+  { group: 'Alerts and reports', items: [
+    { id: 'alerts', label: 'Alert delivery', need: 'readSettings', ro: true, words: 'notifications notices email smtp chat webhook teams slack', cards: S => [notificationsCard(S, { part: 'delivery' })] },
+    { id: 'schedules', label: 'Scheduled reports', need: 'readSettings', ro: true, words: 'email pdf weekly monthly schedule', cards: S => [notificationsCard(S, { part: 'schedules' })] },
+  ] },
+  { group: 'People and security', items: [
+    { id: 'accounts', label: 'Accounts', need: 'viewUsers', words: 'users people roles sites password add user', cards: S => [S.usersSlot] },
+    { id: 'sign-in', label: 'Sign-in security', need: 'readSettings', ro: true, words: 'two-step 2fa authenticator inactivity sign-out timeout session', cards: S => [twoStepCard(S), idleCard(S)] },
+    { id: 'activity', label: 'Activity log', need: 'viewAccessHistory', words: 'access history audit sign-ins changes export', page: () => import('./access-history.js') },
+  ] },
+  { group: 'Sharing and API', items: [
+    { id: 'shared', label: 'Shared dashboards', need: 'configure', words: 'share links wall screen kiosk tv', cards: S => [shareLinksCard(S)] },
+    { id: 'api', label: 'API tokens', need: 'configure', words: 'token scripts integration read api', cards: S => [apiTokensCard(S)] },
+  ] },
+];
+/** The sections this account may open, flat, each with its group. */
+export const settingsSections = () => SECTIONS.flatMap(g => g.items.filter(s => can(s.need)).map(s => ({ ...s, group: g.group })));
+/** '#/settings/apps' and the like, for links from other pages. */
+export const settingsHref = id => href('settings', id);
+
+// A short state beside a section's name, where one is known without asking the server.
+function sectionState(id, S) {
+  switch (id) {
+    case 'jamf': return settings.configured() ? { text: 'Connected', tone: 'ok' } : { text: 'Not connected', tone: 'warn' };
+    case 'apps': { const n = settings.trackedApps().length; return n ? { text: String(n) } : null; }
+    case 'compliance': { const n = settings.requirements().length; return n ? { text: String(n) } : null; }
+    case 'roles': return { text: settings.roleTool().enabled ? 'On' : 'Off' };
+    case 'accounts': return S.users.length ? { text: String(S.users.length) } : null;
+    default: return null;
+  }
+}
+
+function sectionNav(S, current) {
+  const phone = S.phone, all = settingsSections();
+  const items = [];
+  const groups = SECTIONS.map(g => {
+    const mine = all.filter(s => s.group === g.group);
+    if (!mine.length) return null;
+    const links = mine.map(s => {
+      const st = sectionState(s.id, S);
+      const a = h('a', { class: 'set-item', href: settingsHref(s.id), 'aria-current': s.id === current ? 'page' : null, dataset: { section: s.id } },
+        h('span', s.label), st ? h('span', { class: ['set-state', st.tone] }, st.text) : null,
+        phone ? icon('chevronRight', 16) : null);
+      items.push({ s, a });
+      return a;
+    });
+    const label = nextId('set-g');
+    return h('div', { class: 'set-group', role: 'group', 'aria-labelledby': label }, h('div', { class: 'set-group-h', id: label }, g.group), links);
+  }).filter(Boolean);
+  const none = h('div', { class: 'label', hidden: true, role: 'status' }, 'No setting matches.');
+  const find = h('input', { type: 'search', class: ['field', S.touch && 'btn-touch admin-touch'], placeholder: 'Find a setting', 'aria-label': 'Find a setting', autocomplete: 'off',
+    oninput: () => {
+      const q = find.value.trim().toLowerCase();
+      let shown = 0;
+      for (const { s, a } of items) { const hit = !q || `${s.label} ${s.group} ${s.words}`.toLowerCase().includes(q); a.hidden = !hit; if (hit) shown++; }
+      groups.forEach(g => { g.hidden = ![...g.querySelectorAll('.set-item')].some(a => !a.hidden); });
+      none.hidden = shown > 0;
+    },
+    onkeydown: e => {
+      if (e.key !== 'Enter') return;
+      const first = items.find(x => !x.a.hidden);
+      if (first) { e.preventDefault(); location.hash = settingsHref(first.s.id); }
+    } });
+  return h('nav', { class: 'card set-nav', 'aria-label': 'Settings sections' }, find, none, groups);
+}
+
 async function render(ctx) {
   useAdminCss();
   const ui = ctx.keep, me = user() || {};
+  const phone = ctx.bp === 'phone';
+  const all = settingsSections();
+  // #/access-history is the Activity log under its old address.
+  const asked = ctx.route.path === 'access-history' ? 'activity' : (ctx.params.section || '');
+  const section = all.find(s => s.id === asked) || (asked || phone ? null : all[0]) || null;
+  if (asked && !section) return sectionMissing(ctx, all);
+
+  // The Activity log is its own page (access-history.js), drawn inside this one.
+  if (section && section.page) {
+    const inner = await (await section.page()).default.render({ ...ctx, keep: (ui.inner ||= {}) });
+    if (!inner && ui.node && ui.node.isConnected) return null;
+    if (inner) ui.innerNode = inner;
+    const S = { phone, touch: phone && 'btn-touch', users: [] };
+    ui.node = layout(S, section, [ui.innerNode]);
+    return ui.node;
+  }
+
   const sig = [ctx.bp, me.username, JSON.stringify(state.status?.can), JSON.stringify(me.sites)].join('|');
   // Drawn again because the status was re-read, Refresh finished or the site picker moved:
   // what is on screen (and being typed) stays; only what depends on the fleet is brought up to date.
   if (ui.node && ui.node.isConnected && ui.sig === sig) { ui.tick?.(); return null; }
   ui.sig = sig;
-  const phone = ctx.bp === 'phone';
   ctx.setHeader({ sub: phone ? `Signed in as ${me.name || me.username}` : `Signed in as ${me.name || me.username} · ${roleLabel()}`, refresh: false, actions: null });
 
   const showSettings = can('readSettings'), showUsers = can('viewUsers');
@@ -73,35 +173,41 @@ async function render(ctx) {
     S.ticks.forEach(fn => fn());
   };
 
-  const usersSlot = h('div', { style: 'display: contents' });
-  S.drawUsers = () => setChildren(usersSlot, usersCard(S));
+  S.usersSlot = h('div', { style: 'display: contents' });
+  S.drawUsers = () => setChildren(S.usersSlot, usersCard(S));
   S.reloadUsers = async () => {
     try { S.users = (await api.get('/api/admin/users')).users; } catch (err) { if (!quiet(err)) toast(err.message); return; }
     S.drawUsers();
     S.afterUsers?.();
   };
-  if (showUsers) S.drawUsers();
+  S.connSlot = h('div', { style: 'display: contents' });
+  S.drawConn = note => setChildren(S.connSlot, connectionCard(S, note));
 
-  const cards = [];
-  if (showSettings) {
-    const connSlot = h('div', { style: 'display: contents' });
-    S.drawConn = note => setChildren(connSlot, connectionCard(S, note));
-    S.drawConn();
-    const serverCards = [orgCard(S), patchCard(S), rolesCard(S), appsCard(S), requirementsCard(S), notificationsCard(S), twoStepCard(S), idleCard(S)];
-    const readOnly = S.ro ? h('div', { class: 'banner admin-ro', role: 'note' }, h('span', { style: 'flex: 1 1 260px' },
-      can('manageUsers')
-        ? 'The server settings below are read-only. Only an Owner can change the Jamf Pro connection and server settings.'
-        : `Read-only. As ${aOrAn(roleLabel())} ${roleLabel()} you can see every setting and account, but only an Owner can change server settings and only Owners and Administrators can manage accounts.`)) : null;
-    // Someone who manages accounts but cannot change settings gets the part they can act on first.
-    if (S.ro && can('manageUsers')) cards.push(showUsers ? usersSlot : null, readOnly, connSlot, ...serverCards);
-    else cards.push(readOnly, connSlot, showUsers ? usersSlot : null, ...serverCards);
-  } else if (showUsers) cards.push(usersSlot);
-  // Dashboard share links: Owners only.
-  if (can('configure')) cards.push(apiTokensCard(S));
-  if (can('configure')) cards.push(shareLinksCard(S));
+  // A phone opens on the list of sections; a wider screen shows the first one beside it.
+  if (!section) { ui.node = h('div', { class: 'stack', style: '--gap: 16px' }, sectionNav(S, null)); return ui.node; }
+  if (section.id === 'jamf') S.drawConn();
+  if (section.id === 'accounts') S.drawUsers();
 
-  ui.node = h('div', { class: 'stack', style: phone ? '--gap: 16px' : '--gap: 20px' }, cards);
+  const readOnly = S.ro && section.ro ? h('div', { class: 'banner admin-ro', role: 'note' }, h('span', { style: 'flex: 1 1 260px' },
+    can('manageUsers')
+      ? 'This section is read-only. Only an Owner can change the Jamf Pro connection and server settings.'
+      : `Read-only. As ${aOrAn(roleLabel())} ${roleLabel()} you can see every setting and account, but only an Owner can change server settings and only Owners and Administrators can manage accounts.`)) : null;
+  ui.node = layout(S, section, [readOnly, ...section.cards(S)]);
   return ui.node;
+}
+
+/** The sidebar and one section beside it; on a phone, the section under a link back to the list. */
+function layout(S, section, content) {
+  const main = h('div', { class: 'set-main stack', style: S.phone ? '--gap: 16px' : '--gap: 20px', dataset: { section: section.id } },
+    S.phone ? h('a', { class: 'link set-back', href: '#/settings' }, icon('chevronLeft', 16), 'All settings') : null,
+    content);
+  return S.phone ? main : h('div', { class: 'set-layout' }, sectionNav(S, section.id), main);
+}
+
+function sectionMissing(ctx, all) {
+  return h('section', { class: 'card notice' }, h('h2', { class: 'h1' }, 'There is no such section of Settings'),
+    h('div', { class: 'sub' }, all.length ? 'It may have moved, or it is not part of your role. Choose a section from the list.' : 'Settings is not part of your role.'),
+    all.length ? h('div', { class: 'notice-actions' }, h('a', { class: 'btn btn-primary', href: settingsHref(all[0].id) }, `Open ${all[0].label}`)) : null);
 }
 
 /* ── A line that says what the automatic saving is doing ───────── */
@@ -241,7 +347,7 @@ function orgCard(S) {
   refresh.input.value = String(c.refreshHours ?? 4);
   auto(refresh.input, 'refreshHours', v => Number(v));
   return h('section', { class: 'card admin-card', 'aria-labelledby': 'org-h' },
-    h('h2', { class: 'h2', id: 'org-h' }, 'Organization and reports'),
+    h('h2', { class: 'h2', id: 'org-h' }, 'Organization'),
     h('div', { class: 'admin-grid' }, org.el, staleEl),
     h('div', { class: 'admin-grid' }, rby.el, fy.el),
     h('div', { class: 'admin-grid' }, refresh.el),
@@ -287,7 +393,7 @@ function patchCard(S) {
     return h('div', mode.el, verRow, now);
   });
   return h('section', { class: 'card admin-card', 'aria-labelledby': 'patch-h' },
-    cardHead('patch-h', 'Patching policy', phone ? 'What counts as up to date.' : 'What counts as up to date on the dashboard and in reports. Tracked apps set their own targets below.'),
+    cardHead('patch-h', 'Update targets', phone ? 'What counts as up to date.' : 'What counts as up to date on the dashboard and in reports. Tracked apps have their own targets, under Tracked apps.'),
     h('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px' }, kinds),
     ro ? null : note.el);
 }
@@ -339,7 +445,7 @@ function rolesCard(S) {
       .then(() => { if (attrs === null) return; setChildren(datalist, attrs.map(n => h('option', { value: n }))); hint(); });
   }
   return h('section', { class: 'card admin-card', 'aria-labelledby': 'roles-h' },
-    cardHead('roles-h', 'Jamf Setup roles', phone ? null : 'For Jamf Setup, or an in-house tool like it. Shows the role each mobile device was given, read from a Jamf Pro extension attribute.'),
+    cardHead('roles-h', 'Device roles', phone ? null : 'For Jamf Setup, or an in-house tool like it. Shows the role each mobile device was given, read from a Jamf Pro extension attribute.'),
     on.el,
     h('div', { class: 'admin-grid' }, name.el, h('div', attr.el, datalist)),
     h('div', { class: 'label' }, 'Turning this on, or choosing a different attribute, reloads mobile inventory, which can take a minute.'),
@@ -660,7 +766,7 @@ function requirementsCard(S) {
   draw();
   const pad = phone ? 16 : 24;
   return h('section', { class: 'card', 'aria-labelledby': 'req-h' },
-    h('div', { class: 'admin-head' }, h('div', { style: 'flex: 1 1 280px; min-width: 0' }, h('h2', { class: 'h2', id: 'req-h' }, 'Compliance requirements'),
+    h('div', { class: 'admin-head' }, h('div', { style: 'flex: 1 1 280px; min-width: 0' }, h('h2', { class: 'h2', id: 'req-h' }, 'Compliance baseline'),
       h('div', { class: 'sub', style: 'margin-top: 2px' }, phone ? 'What every Mac, iPhone or iPad must have.'
         : 'What every managed Mac, iPhone or iPad must have: an app (optionally running), a configuration profile or an extension attribute value. Devices that miss one appear on the Compliance page and in Needs attention.'))),
     h('div', { style: `display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 0 ${pad}px 16px` },
@@ -752,7 +858,7 @@ function usersCard(S) {
   const sub = !manage || can('configure')
     ? (phone ? 'Everyone needs an account to see any data. Accounts are created here.' : 'Everyone needs an account to see any data. Accounts are local to MDMLens and created here.')
     : `You can add and manage ${listText(roles.map(r => `${roleName(r)}s`))}${siteLimit() ? ' for your sites' : ''}. Owner and Auditor accounts, the Jamf Pro connection and server settings can only be changed by an Owner.`;
-  const historyLink = can('viewAccessHistory') ? h('a', { class: 'link', href: '#/access-history' }, 'Access history') : null;
+  const historyLink = can('viewAccessHistory') ? h('a', { class: 'link', href: settingsHref('activity') }, 'Activity log') : null;
   const addBtn = manage ? h('button', { type: 'button', class: ['btn btn-primary', S.touch], id: 'set-add-user', onclick: () => addUser(S) }, 'Add user') : null;
   const you = u => (u.username === me.username ? h('span', { class: 'label' }, ' (you)') : null);
   const lastSeen = u => (u.lastSignInAt ? whenText(u.lastSignInAt, { dateOnly: true }) : null);
@@ -793,8 +899,8 @@ function usersCard(S) {
   return h('section', { class: 'card', 'aria-labelledby': 'users-h' },
     phone
       ? h('div', { style: 'padding: 16px 16px 12px; display: flex; flex-direction: column; gap: 12px' },
-        h('div', h('h2', { class: 'h2', id: 'users-h' }, 'User accounts'), h('div', { class: 'sub', style: 'margin-top: 2px' }, sub)), addBtn)
-      : h('div', { class: 'admin-head' }, h('div', h('h2', { class: 'h2', id: 'users-h' }, 'User accounts'), h('div', { class: 'sub', style: 'margin-top: 2px' }, sub)), historyLink, addBtn),
+        h('div', h('h2', { class: 'h2', id: 'users-h' }, 'Accounts'), h('div', { class: 'sub', style: 'margin-top: 2px' }, sub)), addBtn)
+      : h('div', { class: 'admin-head' }, h('div', h('h2', { class: 'h2', id: 'users-h' }, 'Accounts'), h('div', { class: 'sub', style: 'margin-top: 2px' }, sub)), historyLink, addBtn),
     body,
     phone && historyLink ? h('div', { style: 'padding: 12px 16px; border-top: var(--bw) solid var(--border)' }, historyLink) : null);
 }
@@ -884,7 +990,7 @@ async function editUser(S, username) {
     const result = await editDialog(S, u, draft);
     if (!result) return;
     draft = result.draft;
-    if (result.action === 'history') { S.ctx.navigate(href('access-history', { user: u.username })); return; }
+    if (result.action === 'history') { S.ctx.navigate(href('settings', 'activity', { user: u.username })); return; }
     if (result.action === 'saved') {
       toast(`Saved ${result.user.name}'s account`);
       if (u.username === user()?.username) await loadStatus().catch(() => {});      // your own name, role or sites changed

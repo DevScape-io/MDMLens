@@ -665,11 +665,11 @@ function clearCache() {
 // ── Low-level HTTP/S helper ──────────────────────────────────────────────────
 // Jamf Pro's certificate is checked like any website's. An on-premise server
 // with a self-signed certificate needs the check turned off: per connection
-// (jamf.allowSelfSigned, a tick box in Admin settings) or for the whole server
+// (jamf.allowSelfSigned, a tick box in Settings → Jamf Pro) or for the whole server
 // with JAMF_ALLOW_SELF_SIGNED=true. A connection saved before this setting
 // existed has no choice recorded and is checked like any other; at start-up
 // settleJamfCertificate() records the choice and, when the certificate can't
-// be verified, says what to do (an Owner allows it in Admin settings — it is
+// be verified, says what to do (an Owner allows it in Settings → Jamf Pro — it is
 // never allowed on its own, since a failing check is also what an
 // interception looks like).
 // Jamf Pro is reached over https; plain http only on this machine (tests).
@@ -695,7 +695,7 @@ async function settleJamfCertificate() {
     catch (err) {
       if (!isCertError(err)) { console.warn(`[jamf] Could not check the certificate yet (${err.message}); it will be checked at the next start`); return; }
       verified = false;
-      console.warn(`[jamf] ${j.baseUrl} has a certificate that cannot be verified (${err.message}). Requests to Jamf Pro will fail until an Owner allows a self-signed certificate in Admin settings → Jamf Pro connection (or sets JAMF_ALLOW_SELF_SIGNED=true)`);
+      console.warn(`[jamf] ${j.baseUrl} has a certificate that cannot be verified (${err.message}). Requests to Jamf Pro will fail until an Owner allows a self-signed certificate in Settings → Jamf Pro connection (or sets JAMF_ALLOW_SELF_SIGNED=true)`);
     }
   }
   if (config.jamf !== j) return;                       // the connection was changed meanwhile
@@ -2799,7 +2799,7 @@ async function historyTick() {
 }
 
 // Automatic refresh: every few minutes, fetch the inventory from Jamf Pro again
-// when the stored copy is older than the interval set in Admin settings. A
+// when the stored copy is older than the interval set in Settings → Organization. A
 // failed attempt is not repeated for half an hour, so a Jamf Pro that is down
 // is not hammered.
 const REFRESH_RETRY_MS = 30 * 60 * 1000;

@@ -86,7 +86,7 @@ async function render(ctx) {
   const entries = recent ? recent.entries : [];
   const withSite = entries.some(e => e.site);
   const more = h('div', { style: `padding: 12px ${phone ? 16 : 24}px; border-top: var(--bw) solid var(--border)` },
-    everyone ? h('a', { class: 'link', href: '#/access-history' }, 'View all access history')
+    everyone ? h('a', { class: 'link', href: '#/settings/activity' }, 'Open the Activity log')
       : h('a', { class: 'link', href: '#/profile/access' }, 'View all of your access history'),
     everyone ? [' · ', h('a', { class: 'link', href: '#/profile/access' }, 'Only yours')] : null);
   const activity = h('section', { class: 'card', 'aria-labelledby': 'act-h' },

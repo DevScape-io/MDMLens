@@ -30,16 +30,16 @@ async function render(ctx) {
   }
   const f = await loadFleet();
   const reqs = settings.requirements();
-  const manage = can('configure') ? h('a', { class: 'link', href: '#/settings', dataset: { act: 'manage-requirements' } }, 'Manage requirements') : null;
+  const manage = can('configure') ? h('a', { class: 'link', href: '#/settings/compliance', dataset: { act: 'manage-requirements' } }, 'Manage requirements') : null;
   if (!reqs.length) {
     clearPageHead();
     ctx.setHeader({ title: 'Compliance', sub: ctx.bp === 'phone' ? '' : 'Apps, profiles and settings every device must have.', refresh: true, actions: null });
     return h('div', { class: 'stack', dataset: { page: 'compliance' } }, fleetBanners(f, ctx), emptyState({
       title: 'No compliance requirements yet',
       text: can('configure')
-        ? 'Add what every Mac, iPhone or iPad must have, such as a security agent that is installed and running or a configuration profile, under Admin settings, Compliance requirements.'
-        : 'An administrator can add compliance requirements under Admin settings.',
-      action: can('configure') ? { label: 'Add requirements', href: '#/settings', primary: true } : null,
+        ? 'Add what every Mac, iPhone or iPad must have, such as a security agent that is installed and running or a configuration profile, under Settings → Compliance baseline.'
+        : 'An administrator can add compliance requirements under Settings → Compliance baseline.',
+      action: can('configure') ? { label: 'Add requirements', href: '#/settings/compliance', primary: true } : null,
     }));
   }
   if (ctx.params.id) return requirementPage(ctx, f, reqs, manage);

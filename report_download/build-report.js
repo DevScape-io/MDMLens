@@ -35,7 +35,7 @@ const REPORT_TYPES = ['computers', 'mobile', 'apps', 'compliance', 'site', 'life
   'sitetrends', 'monthly', 'growth', 'adoption', 'executive', 'security', 'eligibility', 'hardware', 'assignments', 'roles'];
 const REFRESH_YEARS = 5;          // hardware refresh cycle used by the life-cycle report
 // First month of the fiscal year, 0-based. Set per report from the admin
-// setting (Admin settings → Display & reports); a build is synchronous.
+// setting (Settings → Organization); a build is synchronous.
 let fiscalStart = 6;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -432,7 +432,7 @@ function platformDetailed(ctx, mac) {
 function selectedApps(ctx) {
   let apps = ctx.trackedApps || [];
   if (!apps.length) {
-    const err = new Error('No tracked apps are configured. An admin can add them under Admin settings → Tracked apps.');
+    const err = new Error('No tracked apps are configured. An admin can add them under Settings → Tracked apps.');
     err.userError = true;
     throw err;
   }
@@ -563,7 +563,7 @@ function appsDetailed(ctx) {
 const PLATFORM_WORDS = { all: 'Macs, iPhone and iPad', mac: 'Macs', mobile: 'iPhone and iPad' };
 function complianceFacts(ctx) {
   const all = ctx.requirements || [];
-  if (!all.length) userFail('No compliance requirements are set. An admin can add them under Admin settings → Compliance requirements.');
+  if (!all.length) userFail('No compliance requirements are set. An admin can add them under Settings → Compliance baseline.');
   const has = p => all.some(r => F.reqPlatform(r) === p);
   // Asked for one platform that has no requirements: say so rather than print an empty report.
   const platform = ctx.compliancePlatform === 'mac' || ctx.compliancePlatform === 'mobile' ? ctx.compliancePlatform : 'all';
@@ -2023,12 +2023,12 @@ function assignmentDetailed(ctx) {
 /* ══════════════════════════════════════════════════════════════
    ROLES — Jamf Setup, or an in-house tool like it
    The role a device was given comes from one mobile device extension
-   attribute (Admin settings); ctx.roleTool.name is what the tool is called here.
+   attribute (Settings → Device roles); ctx.roleTool.name is what the tool is called here.
 ══════════════════════════════════════════════════════════════ */
 const NO_ROLE = 'No role set';
 function roleFacts(ctx) {
   const tool = ctx.roleTool || {};
-  if (!tool.enabled || !tool.attribute) userFail('Roles are not turned on. An admin can enable them under Admin settings.');
+  if (!tool.enabled || !tool.attribute) userFail('Roles are not turned on. An admin can turn them on under Settings → Device roles.');
   if (!ctx.M.length) userFail('No mobile devices in this selection.');
   const stats = F.roleStats(ctx.M, ctx.L, ctx.staleDays || 30);
   const roles = stats.filter(r => r.role), none = stats.find(r => !r.role) || { count: 0 };

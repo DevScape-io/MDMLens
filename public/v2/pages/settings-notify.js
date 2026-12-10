@@ -1,4 +1,4 @@
-/* The Notifications section of Admin settings: how MDMLens sends email and
+/* Settings → Alert delivery and Settings → Scheduled reports: how MDMLens sends email and
    webhook messages (GET/PUT /api/admin/notifications and the two test calls)
    the notices it sends when a "Needs attention" alert appears or rises (in
    the chat channel at once, by email as one summary a day), and
@@ -62,20 +62,25 @@ function ensureStyle() {
 
 /** The card: what is set up, one line each, and the reports on a schedule.
     Everything is changed in a dialog (one step, or all of them in order as the
-    guided setup), so the card itself stays a short summary. */
-export function notificationsCard(S) {
+    guided setup), so the card itself stays a short summary.
+    part: 'delivery' (Settings → Alert delivery: email, chat and alert notices),
+    'schedules' (Settings → Scheduled reports), or neither for both. */
+export function notificationsCard(S, { part = null } = {}) {
   ensureStyle();
   const body = h('div', { style: 'display: contents' }, h('div', { class: 'sub', role: 'status' }, 'Loading…'));
   const head = h('div', { class: 'notify-acts' });
-  const N = { S, ro: S.ro, phone: S.phone, touch: S.touch, data: null };
+  const N = { S, ro: S.ro, phone: S.phone, touch: S.touch, data: null, part };
   const slots = { summary: h('div', { style: 'display: contents' }), schedules: h('div', { style: 'display: contents' }) };
   N.drawSummary = () => {
     const started = N.data.smtp.host || N.data.webhook.saved;
-    setChildren(head, N.ro ? null : h('button', { type: 'button', class: ['btn', !started && 'btn-primary', N.touch], id: 'ntf-guide', onclick: () => openSetup(N) }, started ? 'Guided setup' : 'Start guided setup'));
+    setChildren(head, N.ro || part === 'schedules' ? null : h('button', { type: 'button', class: ['btn', !started && 'btn-primary', N.touch], id: 'ntf-guide', onclick: () => openSetup(N) }, started ? 'Guided setup' : 'Start guided setup'));
     setChildren(slots.summary, summaryPart(N));
   };
   N.drawSchedules = () => setChildren(slots.schedules, schedulesPart(N));
-  N.draw = () => { setChildren(body, slots.summary, slots.schedules); N.drawSummary(); N.drawSchedules(); };
+  N.draw = () => {
+    setChildren(body, part === 'schedules' ? null : slots.summary, part === 'delivery' ? null : slots.schedules);
+    N.drawSummary(); N.drawSchedules();
+  };
   // Kept under their old names: the schedule code calls these after a change.
   N.drawDelivery = N.drawSummary; N.drawNotices = N.drawSummary;
   N.reload = async () => {
@@ -84,10 +89,15 @@ export function notificationsCard(S) {
     }
   };
   N.reload();
+  const [title, sub, phoneSub] = part === 'delivery'
+    ? ['Alert delivery', 'How MDMLens sends email and chat messages, and the notice it sends when a Needs attention alert appears or rises. Scheduled reports go out through the same email.', 'Email, chat and alert notices.']
+    : part === 'schedules'
+      ? ['Scheduled reports', 'PDF reports emailed weekly or monthly, through the email set up under Alert delivery.', 'Emailed PDF reports.']
+      : ['Notifications', 'Reports emailed on a schedule, and a notice by email or in a chat channel when something needs attention. Nothing is sent until it is set up here.', 'Emailed reports and alert notices.'];
   return h('section', { class: 'card admin-card', 'aria-labelledby': 'notify-h', id: 'notify-card' },
     h('div', { class: 'admin-inline' },
-      h('div', { style: 'flex: 1 1 280px; min-width: 0' }, h('h2', { class: 'h2', id: 'notify-h' }, 'Notifications'),
-        h('div', { class: 'sub', style: 'margin-top: 2px' }, S.phone ? 'Emailed reports and alert notices.' : 'Reports emailed on a schedule, and a notice by email or in a chat channel when something needs attention. Nothing is sent until it is set up here.')),
+      h('div', { style: 'flex: 1 1 280px; min-width: 0' }, h('h2', { class: 'h2', id: 'notify-h' }, title),
+        h('div', { class: 'sub', style: 'margin-top: 2px' }, S.phone ? phoneSub : sub)),
       head),
     body);
 }
@@ -476,13 +486,14 @@ function schedulesPart(N) {
         ro ? null : h('button', { type: 'button', class: ['btn', N.touch], 'aria-label': `Edit schedule: ${titleOf(s)}, ${siteOf(s)}`, dataset: { act: 'edit' }, onclick: () => editSchedule(N, s, { types, groups }) }, 'Edit')));
   };
   const full = list.length >= (d.limits ? d.limits.schedules : 30);
-  return h('div', { class: 'notify-part', role: 'group', 'aria-labelledby': 'ntf-sched-h' },
+  const alone = N.part === 'schedules';      // its own section: the card's heading already says what it is
+  return h('div', { class: alone ? 'stack' : 'notify-part', style: alone ? '--gap: 14px' : null, role: 'group', 'aria-labelledby': alone ? 'notify-h' : 'ntf-sched-h' },
     h('div', { class: 'admin-inline' },
-      h('div', { style: 'flex: 1 1 240px; min-width: 0' }, h('h3', { class: 'notify-h', id: 'ntf-sched-h' }, 'Scheduled reports'),
-        h('div', { class: 'label', style: 'margin-top: 2px' }, `PDF reports emailed weekly or monthly. Times are in ${d.timeZone}.`)),
+      h('div', { style: 'flex: 1 1 240px; min-width: 0' }, alone ? null : h('h3', { class: 'notify-h', id: 'ntf-sched-h' }, 'Scheduled reports'),
+        h('div', { class: 'label', style: 'margin-top: 2px' }, alone ? `Times are in ${d.timeZone}.` : `PDF reports emailed weekly or monthly. Times are in ${d.timeZone}.`)),
       ro ? null : h('button', { type: 'button', class: ['btn', N.touch], id: 'ntf-add-schedule', disabled: full, onclick: () => editSchedule(N, null, { types, groups }) }, 'Add schedule')),
     slot,
-    !ro && !d.smtp.host ? message('warn', 'Set up Email above before a report can be sent.') : null,
+    !ro && !d.smtp.host ? message('warn', alone ? 'Set up email under Alert delivery before a report can be sent.' : 'Set up Email above before a report can be sent.') : null,
     list.length ? h('div', { class: 'notify-list' }, list.map(row))
       : h('div', { class: 'sub' }, ro ? 'No reports are scheduled.' : 'No reports are scheduled yet.'));
 }

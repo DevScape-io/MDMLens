@@ -306,7 +306,7 @@ export function showSetup(root, { onDone, onAlreadySetUp }) {
     h('div', { class: 'form-grid' }, name.el, uname.el, p1.el, p2.el, proof ? proof.el : null));
   const step2 = h('section', { class: 'card setup-card', 'aria-labelledby': 's2' },
     h('div', h('div', { class: 'label' }, 'Step 2 of 2'), h('h2', { class: 'h2 setup-h', id: 's2' }, 'Connect to Jamf Pro'),
-      h('div', { class: 'sub', style: 'margin-top: 2px' }, 'Use a Jamf Pro API client with read-only access. You can skip this and add it later in Admin settings.')),
+      h('div', { class: 'sub', style: 'margin-top: 2px' }, 'Use a Jamf Pro API client with read-only access. You can skip this and add it later in Settings.')),
     slot2, url.el, h('div', { class: 'form-grid' }, cid.el, sec.el), jamfNote);
 
   const jamfGiven = () => [url, cid, sec].some(f => f.input.value.trim());

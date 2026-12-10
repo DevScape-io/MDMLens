@@ -170,12 +170,13 @@ credentials.
 3. Finish. The server requests an OAuth token from Jamf before saving, so bad
    credentials are rejected immediately.
 
-To change settings later, sign in as an owner and open **Admin settings**.
+To change settings later, sign in as an owner and open **Settings → Jamf Pro**.
 Leave the secret blank to keep the stored one.
 
-### Organization, reports and tracked apps (optional)
+### Organization, update targets and tracked apps (optional)
 
-Also under **Admin settings**. These save automatically as you change them:
+Under **Settings → Organization**, **Update targets** and **Tracked apps**.
+These save automatically as you change them:
 
 - **Organization name** — shown in the sidebar and on PDF reports.
 - **"Reported by"** — printed on PDF reports.
@@ -196,7 +197,7 @@ Also under **Admin settings**. These save automatically as you change them:
 
 ### Compliance requirements (optional)
 
-Under **Admin settings → Compliance requirements**, list what every managed
+Under **Settings → Compliance baseline**, list what every managed
 device must have. Choose **Add requirement**, then:
 
 - **Applies to**: Macs, or iPhone and iPad. Make one requirement per platform
@@ -231,7 +232,7 @@ changing its sites does not.
 
 For Jamf Setup, or an in-house tool that works the same way, where someone
 picks a role on a shared iPad or iPhone and the choice is written to a mobile
-device extension attribute. Under **Admin settings → Jamf Setup roles**:
+device extension attribute. Under **Settings → Device roles**:
 
 - **Show roles** turns the feature on.
 - **What you call the tool** is the name used in the menu, on the page and in
@@ -287,7 +288,8 @@ estimate; the printed count can differ slightly).
 
 ### Notifications (optional)
 
-**Admin settings → Notifications** (an Owner changes them). Nothing is sent
+**Settings → Alert delivery** and **Settings → Scheduled reports** (an Owner
+changes them). Nothing is sent
 until a mail server or a webhook is saved.
 
 The section is a short summary: one line each for Email, Chat channel, Links
@@ -382,7 +384,7 @@ Everyone signs in first (see "Accounts and sign-in").
 | **Replacement** | Devices due for replacement from Apple release dates and OS support, and why |
 | **Roles** | Mobile devices by the role they were given (when the roles feature is on) |
 | **Reports** | PDF reports on the fleet, its health and its change over time, each as an overview or in detail |
-| **Admin settings** | Jamf connection, organization and patching policy, tracked apps, compliance requirements, notifications, API tokens, share links, user accounts and access history (by role) |
+| **Settings** | A sidebar of sections in five groups: Workspace (Jamf Pro, Organization), Fleet standards (Update targets, Tracked apps, Compliance baseline, Device roles), Alerts and reports (Alert delivery, Scheduled reports), People and security (Accounts, Sign-in security, Activity log), Sharing and API (Shared dashboards, API tokens). Each person sees the sections their role allows |
 | **Profile** | Your password, two-step sign-in and your own access history |
 
 The **Site** picker limits every page to one Jamf site. **Refresh** fetches the
@@ -422,7 +424,7 @@ their own at first sign-in (12+ characters; very common passwords, keyboard
 runs and their own name are refused), and can do nothing else until they
 have. A temporary password that isn't used within 7 days stops working; an
 owner or administrator resets it to issue a new one. Usernames can't be changed, and a deleted account's username can't be
-used again. Sessions end after 15 minutes without activity (an Owner can choose from 5 minutes to 8 hours under **Admin settings → Sign-out after inactivity**), and always 8 hours after signing in.
+used again. Sessions end after 15 minutes without activity (an Owner can choose from 5 minutes to 8 hours under **Settings → Sign-in security**), and always 8 hours after signing in.
 
 ### Roles
 
@@ -472,8 +474,8 @@ By site table. An Owner or Administrator chooses the tiles with **Edit layout**
 (add, remove, move, wide or normal, options); there is one layout, and everyone
 who views the dashboard sees it. It is kept in `config.json` under `dashboard`.
 
-An Owner can also make a **share link** under Admin settings → Dashboard share
-links: a secret address that shows the dashboard, alone, without signing in —
+An Owner can also make a **share link** under Settings → Shared
+dashboards: a secret address that shows the dashboard, alone, without signing in —
 for a screen on a wall, or to send to someone. Each link has a name, can be
 limited to some sites, and stops working after 7, 30, 90 (the default) or 365
 days, or never. The full address is shown once, when it is made; MDMLens keeps
@@ -531,7 +533,7 @@ All of it is read again with every refresh.
 
 ### API tokens (read-only access for other tools)
 
-An Owner can make a token under Admin settings → **API tokens**, for a tool such
+An Owner can make a token under Settings → **API tokens**, for a tool such
 as Power BI, Grafana or a script. A token reads, and can never change anything:
 
 ```bash
@@ -568,7 +570,7 @@ Microsoft Authenticator, the Passwords app on an iPhone, 1Password and others).
   when the phone is not at hand. New ones can be made on the Profile page; that
   and turning two-step sign-in off both ask for the password.
 - **Requiring it:** an Owner can tick **Require two-step sign-in for Owners
-  and Administrators** under Admin settings (off by default). Nobody is signed
+  and Administrators** under Settings → Sign-in security (off by default). Nobody is signed
   out. Each Owner and Administrator who has not set it up, the Owner who ticked
   the box included, is taken through setting it up at their next sign-in and
   can do nothing else until it is done. While it is required they cannot turn
@@ -605,7 +607,7 @@ code among them), and everything that was refused. Owners, administrators and au
 of it (`GET /api/admin/access-history`); owners and auditors can also export
 it (`?format=csv`). An administrator limited to some sites sees only the
 entries of the accounts in their care (the ones in their user list) and their
-own. Everyone can read their own
+own. In the app it is **Settings → Activity log**. Everyone can read their own
 (`GET /api/me/access-history`). Entries can't be edited or deleted from the
 dashboard.
 
@@ -719,7 +721,7 @@ that rule up (`status` and `remove` too); see the README's "Build on the host".
 ### Token expired / data stops loading
 - The server renews the access token before it expires and again on any 401.
 - If it still fails, the client secret may have been rotated in Jamf — an owner
-  enters the new one under **Admin settings**.
+  enters the new one under **Settings → Jamf Pro**.
 
 ### Forgot a password
 - See "Locked out" under "Accounts and sign-in".

@@ -110,7 +110,7 @@ export function mountShell(root, { onSignOut }) {
       h('div', { class: 'menu-list', style: 'padding: 8px' },
         go('Profile', '#/profile'),
         extra.map(r => go(labelOf(r), hrefOf(r))),
-        adminRoute && adminRoute.allow(can) ? go('Admin settings', '#/settings') : null,
+        adminRoute && adminRoute.allow(can) ? go('Settings', '#/settings') : null,
         h('button', { type: 'button', class: 'menu-item menu-item-touch-sm', onclick: () => { close(false); onSignOut(); } }, 'Sign out')),
     ];
   }

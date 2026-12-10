@@ -43,12 +43,29 @@ const CSS = `
 .mdm .admin-acct { padding: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
 .mdm .admin-avatar-lg { width: 64px; height: 64px; font-size: 22px; }
 .mdm .admin-schemes { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.mdm .set-layout { display: flex; align-items: flex-start; gap: 24px; min-width: 0; }
+.mdm .set-nav { flex: 0 0 236px; box-sizing: border-box; position: sticky; top: 16px; display: flex; flex-direction: column; gap: 16px; padding: 16px 12px; }
+.mdm .set-main { flex: 1 1 0; min-width: 0; }
+.mdm .set-group { display: flex; flex-direction: column; gap: 2px; }
+.mdm .set-group-h { padding: 0 10px 4px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+.mdm .set-item { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-weight: 500; }
+.mdm .set-item > :first-child { flex: 1 1 auto; min-width: 0; }
+.mdm .set-item:hover { background: var(--surface-2); color: var(--text); }
+.mdm .set-item[aria-current="page"] { background: var(--accent-soft); color: var(--accent-text); }
+.mdm .set-state { font-size: 12px; font-weight: 500; color: var(--text-3); }
+.mdm .set-item[aria-current="page"] .set-state { color: inherit; }
+.mdm .set-state.ok { color: var(--ok); }
+.mdm .set-state.warn { color: var(--warn); }
+.mdm .set-back { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; min-height: 44px; }
 .mdm .tbl .admin-first { padding-left: 24px; }
 .mdm .tbl .admin-last { padding-right: 24px; }
 @media (max-width: 1023.98px) {
+  .mdm .set-nav { flex-basis: 204px; padding: 12px 8px; }
   .mdm .admin-row { padding-left: 20px; padding-right: 20px; }
 }
 @media (max-width: 599.98px) {
+  .mdm .set-nav { position: static; padding: 12px; }
+  .mdm .set-item { min-height: 48px; padding: 10px 12px; }
   .mdm .admin-card { padding: 16px; gap: 14px; }
   .mdm .admin-head { padding: 16px 16px 12px; }
   .mdm .admin-pair { grid-template-columns: minmax(0, 1fr); }

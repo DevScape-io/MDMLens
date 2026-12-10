@@ -1,4 +1,4 @@
-/* Admin settings → API tokens (Owners only: can('configure')).
+/* Settings → API tokens (Owners only: can('configure')).
 
    A token lets another tool (Power BI, Grafana, a script) read MDMLens's
    figures with "Authorization: Bearer mdml_…" on GET /api/read/…, without an

@@ -362,7 +362,7 @@ function appStats(spec, devices, fleet) {
 
 /* ── Compliance requirements ───────────────────────────────── */
 /* What every managed Mac, or every managed iPhone and iPad, at a requirement's
-   sites must have (Admin settings → Compliance requirements; checked on the
+   sites must have (Settings → Compliance baseline; checked on the
    server by lib/requirements.js). Unlike a tracked app, a requirement is
    expected on every device it applies to, so "not installed" counts against it.
      kind 'app'        installed (bundleId), at minVersion or newer when set, and
@@ -997,7 +997,7 @@ function dayVersions(day, site, field) {
 }
 
 // Role picked in Jamf Setup (or a tool like it). The server reads it from the
-// mobile device extension attribute chosen in Admin settings; '' = no role set.
+// mobile device extension attribute chosen in Settings → Device roles; '' = no role set.
 function roleOf(d) { return String(d.role ?? '').trim(); }
 // One entry per role, most devices first, with "no role" ('') last.
 function roleStats(mobile, L, staleAfter) {

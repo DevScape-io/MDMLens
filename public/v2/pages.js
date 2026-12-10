@@ -48,8 +48,9 @@ export const ROUTES = [
   { path: 'health',         title: 'Management health',   page: () => import('./pages/health.js'), refresh: true, nav: { group: 'main', icon: 'health', label: 'Health' } },
   { path: 'replacement',    title: 'Replacement planning', page: () => import('./pages/replacement.js'), refresh: true, nav: { group: 'main', icon: 'replace', label: 'Replacement' } },
   { path: 'reports',        title: 'Reports',             page: () => import('./pages/reports.js'), nav: { group: 'main', icon: 'reports' } },
-  { path: 'settings',       title: 'Admin settings',      page: () => import('./pages/settings.js'), allow: can => can('readSettings') || can('viewUsers'), nav: { group: 'admin', icon: 'settings', tab: 'Settings' } },
-  { path: 'access-history', title: 'Access history',      page: () => import('./pages/access-history.js'), allow: can => can('viewAccessHistory'), section: 'settings' },
+  { path: 'settings',       title: 'Settings',            page: () => import('./pages/settings.js'), allow: can => can('readSettings') || can('viewUsers'), nav: { group: 'admin', icon: 'settings', tab: 'Settings' } },
+  { path: 'settings/:section', title: 'Settings',          page: () => import('./pages/settings.js'), allow: can => can('readSettings') || can('viewUsers') || can('viewAccessHistory') },
+  { path: 'access-history', title: 'Settings',            page: () => import('./pages/settings.js'), allow: can => can('viewAccessHistory'), section: 'settings' },
   { path: 'profile',        title: 'Profile',             page: () => import('./pages/profile.js'), devices: false },
   { path: 'profile/access', title: 'Your access history', page: () => import('./pages/my-access.js'), devices: false },
   // ──────────────────────────────────────────────────────────────────────────

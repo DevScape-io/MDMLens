@@ -1,4 +1,5 @@
-/* Access history (#/access-history): every account's sign-ins, views,
+/* Settings → Activity log (#/settings/activity, and #/access-history as before),
+   drawn inside the Settings page by settings.js. The access history: every account's sign-ins, views,
    downloads, changes and refusals, from GET /api/admin/access-history.
    ?user=<username> opens it filtered to one account. Export CSV is offered
    only to accounts that can('exportLogs'); the file is the server's own
@@ -40,7 +41,7 @@ async function render(ctx) {
     onFilters: f => {
       if (f.user === ui.asked) return;
       ui.asked = f.user;
-      history.replaceState(null, '', location.pathname + location.search + href('access-history', f.user ? { user: f.user } : {}));
+      history.replaceState(null, '', location.pathname + location.search + href('settings', 'activity', f.user ? { user: f.user } : {}));
     } });
   ui.asked = asked; ui.sig = sig; ui.list = list;
 
@@ -67,8 +68,7 @@ async function render(ctx) {
   ctx.setHeader({ sub: phone ? 'Every sign-in, view, download and change, by account. Kept for 400 days.' : SUB, refresh: false, actions: phone ? null : exportBtn });
 
   await list.ready;
-  const crumb = h('div', { class: 'label' }, h('a', { class: 'link', href: '#/settings' }, 'Admin settings'), ' / User accounts');
-  ui.node = h('div', { class: 'stack', style: phone ? '--gap: 14px' : null }, crumb, errSlot,
+  ui.node = h('div', { class: 'stack', style: phone ? '--gap: 14px' : null }, errSlot,
     list.el, phone && exportBtn ? h('div', { style: 'display: flex' }, exportBtn) : null,
     phone ? h('div', { class: 'label' }, 'Entries cannot be edited or deleted.') : null);
   return ui.node;

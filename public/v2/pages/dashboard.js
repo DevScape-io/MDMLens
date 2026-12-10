@@ -27,8 +27,8 @@ async function render(ctx) {
     ctx.setHeader({ sub: '', refresh: false, actions: null });
     if (err.notConfigured) {
       return emptyState({ title: 'No fleet data yet',
-        text: 'MDMLens is not connected to Jamf Pro. An Owner can add the connection in Admin settings.',
-        action: can('readSettings') ? { label: 'Open Admin settings', href: '#/settings', primary: true } : null });
+        text: 'MDMLens is not connected to Jamf Pro. An Owner can add the connection in Settings.',
+        action: can('readSettings') ? { label: 'Open Settings', href: '#/settings/jamf', primary: true } : null });
     }
     return errorState(err, { what: 'The dashboard could not be shown', retry: () => { invalidate('dashboard'); ctx.rerender(); } });
   }

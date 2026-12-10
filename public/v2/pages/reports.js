@@ -116,7 +116,7 @@ function ensureStyle() {
 }
 
 /** The reports on offer, in list order: by group, a group's pinned report first.
-    Also used by the scheduled reports in Admin settings (settings-notify.js). */
+    Also used by Settings → Scheduled reports (settings-notify.js). */
 export function offered() {
   const rt = settings.roleTool();
   const types = REPORT_TYPES.filter(d => !d.needsRoles || rt.enabled)
@@ -139,8 +139,8 @@ async function render(ctx) {
   if (!settings.configured()) {
     return emptyState({
       title: 'No fleet data yet',
-      text: 'MDMLens is not connected to Jamf Pro. An administrator can add the connection in Admin settings.',
-      action: can('readSettings') ? { label: 'Open Admin settings', href: '#/settings', primary: true } : null,
+      text: 'MDMLens is not connected to Jamf Pro. An administrator can add the connection in Settings.',
+      action: can('readSettings') ? { label: 'Open Settings', href: '#/settings/jamf', primary: true } : null,
     });
   }
   const softHistory = loadHistory().catch(err => { if (err && (err.signInRequired || err.mustChangePassword)) throw err; return []; });
@@ -274,7 +274,7 @@ async function render(ctx) {
     if (def.id === 'monthly' || def.id === 'growth') sub += ' · up to 12 months';
 
     const focused = document.activeElement && side.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-    const change = () => (mayConfigure ? [' · ', h('a', { class: 'link', href: '#/settings' }, 'change this in Admin settings')] : null);
+    const change = section => (mayConfigure ? [' · ', h('a', { class: 'link', href: `#/settings/${section}` }, 'change this in Settings')] : null);
     const pills = (labelId, items) => h('div', { role: 'group', 'aria-labelledby': labelId, class: ['reports-pills', phone && 'touch'] },
       items.map(([key, label, on, patch]) => h('button', { type: 'button', class: 'pill', 'aria-pressed': on ? 'true' : 'false', dataset: { key }, onclick: () => set(patch) }, label)));
 
@@ -295,8 +295,8 @@ async function render(ctx) {
           return h('label', { class: ['reports-check', phone && 'touch'] }, box, a.name);
         }))
       : h('div', { class: 'sub' }, mayConfigure
-        ? ['No apps are tracked yet — add them under ', h('a', { class: 'link', href: '#/settings' }, 'Admin settings'), '.']
-        : 'No apps are tracked yet. An administrator can add them in Admin settings.'));
+        ? ['No apps are tracked yet — add them under ', h('a', { class: 'link', href: '#/settings/apps' }, 'Settings → Tracked apps'), '.']
+        : 'No apps are tracked yet. An administrator can add them under Settings → Tracked apps.'));
 
     const reqs = settings.requirements();
     const reqBoth = reqs.some(r => r.platform === 'mac') && reqs.some(r => r.platform !== 'mac');
@@ -308,8 +308,8 @@ async function render(ctx) {
         h('div', { class: 'field-help' }, (R.platform || 'all') === 'all' ? 'Both together, with Macs and mobile devices also shown apart.' : 'Only these devices and their requirements.'))
         : null)
       : h('div', { class: 'sub' }, mayConfigure
-        ? ['No compliance requirements yet — add them under ', h('a', { class: 'link', href: '#/settings' }, 'Admin settings'), '.']
-        : 'No compliance requirements yet. An administrator can add them in Admin settings.'));
+        ? ['No compliance requirements yet — add them under ', h('a', { class: 'link', href: '#/settings/compliance' }, 'Settings → Compliance baseline'), '.']
+        : 'No compliance requirements yet. An administrator can add them under Settings → Compliance baseline.'));
 
     const period = !def.period ? null : h('div', null,
       h('div', { class: 'field-label', id: 'reports-l-period' }, 'Period'),
@@ -330,9 +330,9 @@ async function render(ctx) {
 
     const fyMonth = FY_MONTHS[(Number(status.fiscalYearStartMonth) || 7) - 1] || 'July';
     const hints = h('div', { class: 'sub reports-hints' },
-      targetHint ? h('div', null, `Patching target · ${targetHint}`, change()) : null,
-      def.id === 'lifecycle' ? h('div', null, `Fiscal years start in ${fyMonth}`, change()) : null,
-      h('div', null, `Reported by ${by}`, change()));
+      targetHint ? h('div', null, `Update target · ${targetHint}`, change('updates')) : null,
+      def.id === 'lifecycle' ? h('div', null, `Fiscal years start in ${fyMonth}`, change('organization')) : null,
+      h('div', null, `Reported by ${by}`, change('organization')));
 
     whyEl = h('div', { class: 'banner st-warn', role: 'status', id: 'reports-why', hidden: true });
     const restricted = needsAdmin ? h('div', { class: 'banner st-warn', role: 'note', id: 'reports-restricted' },

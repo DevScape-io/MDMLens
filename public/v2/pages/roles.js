@@ -1,5 +1,5 @@
 /* Device roles: #/roles. The role each mobile device was given by Jamf Setup
-   (or the in-house tool named in Admin settings), read from one extension
+   (or the in-house tool named in Settings → Device roles), read from one extension
    attribute. Read-only: nothing is written to Jamf Pro.
 
    The figures are fleet.roleStats(), the same ones the Overview card, the
@@ -31,9 +31,9 @@ async function render(ctx) {
     clearPageHead();
     ctx.setHeader({ title, sub: 'The role each shared iPad or iPhone was given.', refresh: false, actions: null });
     return notice('Roles are not turned on', [
-      'An administrator can turn them on and choose the extension attribute that holds the role under Admin settings.',
+      'An administrator can turn them on and choose the extension attribute that holds the role under Settings → Device roles.',
     ], [
-      can('configure') ? h('a', { class: 'btn btn-primary', href: '#/settings', dataset: { act: 'roles-settings' } }, 'Open Admin settings') : null,
+      can('configure') ? h('a', { class: 'btn btn-primary', href: '#/settings/roles', dataset: { act: 'roles-settings' } }, 'Open Settings') : null,
       h('a', { class: ['btn', !can('configure') && 'btn-primary'], href: '#/' }, 'Back to Overview'),
     ]);
   }

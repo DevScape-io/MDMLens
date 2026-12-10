@@ -11,7 +11,7 @@ All notable changes to MDMLens are listed here. Versions follow
   installed (optionally at a minimum version), an app that is installed and
   running (checked by an extension attribute, such as the one CrowdStrike
   offers for the Falcon sensor), a configuration profile, or an extension
-  attribute value. Set them under **Admin settings → Compliance requirements**.
+  attribute value. Set them under **Settings → Compliance baseline**.
 - **Compliance page**: the share of devices meeting every requirement, for Macs,
   iPhone and iPad, or both together; each requirement with why devices fail it;
   compliance by site; the devices not compliant, with CSV export. Each device
@@ -22,6 +22,15 @@ All notable changes to MDMLens are listed here. Versions follow
   carry it too.
 
 ### Changed
+- **Settings** (was Admin settings) has a sidebar of sections in five groups,
+  a **Find a setting** box and one page per section, each at its own address
+  (`#/settings/apps`), so other pages link straight to the section they mean.
+  On a phone the list of sections comes first. Sections that were renamed:
+  Organization and reports → Organization; Patching policy → Update targets;
+  Jamf Setup roles → Device roles; Notifications → Alert delivery and
+  Scheduled reports; User accounts → Accounts; Two-step sign-in and Sign-out
+  after inactivity → Sign-in security; Access history → Activity log;
+  Dashboard share links → Shared dashboards. `#/access-history` still works.
 - A computer refresh asks Jamf Pro for configuration profiles and extension
   attributes only when a requirement checks them, and for installed apps when a
   Mac app is tracked or required. A mobile refresh asks for profiles the same way.

@@ -1256,7 +1256,7 @@ describe('alert notices: the message', () => {
       '- Forms & Notes is out of date on 1,204 mobile devices (new)',
       '  https://mdmlens.example.org/#/apps/com.example.forms',
       '', 'Open the dashboard: https://mdmlens.example.org',
-      '', 'Sent by MDMLens because alert notices are turned on in Admin settings.',
+      '', 'Sent by MDMLens because alert notices are turned on in Settings → Alert delivery.',
     ]);
     assert.equal(N.noticeMessage({ org: 'Example Org', changes: [up] }).subject, 'Example Org: 1 alert needs attention');
   });
@@ -1269,7 +1269,7 @@ describe('alert notices: the message', () => {
       'New or risen since the last summary:', '',
       '- 12 computers are unmanaged (up 3 since the last summary, was 9)',
       '- Forms & Notes is out of date on 1,204 mobile devices (new)',
-      '', 'Sent by MDMLens, at most once a day, because alert emails are turned on in Admin settings.',
+      '', 'Sent by MDMLens, at most once a day, because alert emails are turned on in Settings → Alert delivery.',
     ]);
     const first = N.noticeMessage({ org: 'Example Org', changes: [{ ...up, kind: 'current', was: 0 }], daily: true });
     assert.equal(first.subject, 'Example Org: current state, 1 open alert');

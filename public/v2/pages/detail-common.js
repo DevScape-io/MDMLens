@@ -79,8 +79,8 @@ export function pageHead(ctx, { crumbs, under } = {}) {
 export function notConnected() {
   return emptyState({
     title: 'No fleet data yet',
-    text: 'MDMLens is not connected to Jamf Pro. An administrator can add the connection in Admin settings.',
-    action: can('readSettings') ? { label: 'Open Admin settings', href: '#/settings', primary: true } : null,
+    text: 'MDMLens is not connected to Jamf Pro. An administrator can add the connection in Settings.',
+    action: can('readSettings') ? { label: 'Open Settings', href: '#/settings/jamf', primary: true } : null,
   });
 }
 /** A centred card with a title, lines of text and buttons (as the shell's own notices). */
