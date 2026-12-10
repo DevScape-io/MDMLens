@@ -89,6 +89,29 @@ export function logo(height) {
 /** A status word with its colour: chip('Critical', 'bad'). Tones: 'ok' | 'warn' | 'bad' | '' (neutral).
     Status is always a word; colour is extra. */
 export const chip = (text, tone = '') => h('span', { class: ['chip', tone && `st-${tone}`] }, text);
+/** The foot of a paged list: "1–25 of 812 devices" on the left, Previous ·
+    Page 2 of 33 · Next on the right. page counts from 0; move(-1 | 1) turns it.
+    noun: [one, many], e.g. ['device', 'devices']. touch: 44px buttons, icons only
+    (a phone). Use it for every paged list, so they all look the same. */
+export function pagerBar({ page, per, total, move, noun, touch = false, empty = 'Nothing to show' }) {
+  const pages = Math.max(1, Math.ceil(total / per));
+  const start = Math.min(page, pages - 1) * per, end = Math.min(total, start + per);
+  const num = n => Number(n || 0).toLocaleString();
+  const words = noun ? ` ${total === 1 ? noun[0] : noun[1]}` : '';
+  const range = total
+    ? (pages > 1 ? [h('b', `${num(start + 1)}–${num(end)}`), ' of ', h('b', num(total)), words] : [h('b', num(total)), words])
+    : empty;
+  const btn = (by, label, name) => h('button', {
+    type: 'button', class: ['btn', 'pager-btn', touch && 'btn-touch'], dataset: { page: by < 0 ? 'prev' : 'next' },
+    disabled: by < 0 ? page <= 0 : page >= pages - 1, 'aria-label': touch ? `${label} page` : null, onclick: () => move(by),
+  }, by < 0 ? icon(name, 16, 2) : null, touch ? null : label, by > 0 ? icon(name, 16, 2) : null);
+  return h('div', { class: ['pager', touch && 'pager-touch'] },
+    h('span', { class: 'pager-range', role: 'status' }, range),
+    pages > 1 ? h('nav', { class: 'pager-nav', 'aria-label': 'Pages' },
+      btn(-1, 'Previous', 'chevronLeft'),
+      h('span', { class: 'pager-page' }, touch ? `${page + 1} / ${pages}` : `Page ${num(page + 1)} of ${num(pages)}`),
+      btn(1, 'Next', 'chevronRight')) : null);
+}
 /** A share bar. bar(71, { label: '71% on latest OS', tone: 'ok' }) — tones as chip, default accent. */
 export function bar(percent, { label, tone } = {}) {
   const w = Math.max(0, Math.min(100, Number(percent) || 0));

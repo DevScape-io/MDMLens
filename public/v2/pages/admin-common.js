@@ -2,7 +2,7 @@
    profile, your access history): a little CSS, form pieces, how a moment and a
    list of sites are written, and the access-history list both history pages
    draw. Nothing here decides who may do what: that is can() and the server. */
-import { h, chip, setChildren, errorState, busy } from '../ui.js';
+import { h, chip, setChildren, errorState, busy, pagerBar } from '../ui.js';
 import { api } from '../api.js';
 import { user } from '../state.js';
 import { fmt, fmtTime, fmtDay } from '../format.js';
@@ -30,7 +30,6 @@ const CSS = `
 .mdm .admin-entry { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .mdm .admin-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 16px 20px; }
 .mdm .admin-filters .label { display: block; margin-bottom: 6px; }
-.mdm .admin-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; border-top: var(--bw) solid var(--border); }
 .mdm .admin-bad { color: var(--bad); }
 .mdm .admin-ro { background: var(--accent-soft); color: var(--accent-text); }
 .mdm .admin-sec { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 16px; border-top: var(--bw) solid var(--border); }
@@ -72,7 +71,6 @@ const CSS = `
   .mdm .admin-check { min-height: 44px; gap: 12px; }
   .mdm .admin-check input { width: 20px; height: 20px; }
   .mdm .admin-row { padding: 12px 16px; }
-  .mdm .admin-foot { padding: 12px 16px; }
   .mdm .admin-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0; }
   .mdm .admin-filters .admin-wide { grid-column: 1 / -1; }
   .mdm .admin-acct { padding: 16px; flex-direction: column; align-items: stretch; gap: 14px; }
@@ -280,15 +278,10 @@ export function historyList(ctx, { own, accounts = [], user: asked, onFilters } 
             entries.length < total && !more ? '. Narrow the period to see older entries.' : ''),
           more ? h('button', { type: 'button', class: 'btn btn-touch', onclick: e => { f.limit = f.shown = Math.min(MOST, f.limit + PHONE_PAGE); busy(e.currentTarget, 'Loading…', load); } }, 'Show more') : null));
     }
-    const first = f.offset + 1, last = f.offset + entries.length;
     return setChildren(results, table(entries),
-      h('div', { class: 'admin-foot' },
-        h('span', { class: 'sub', style: 'flex-grow: 1' }, `Showing ${fmt(first)}–${fmt(last)} of ${fmt(total)} ${total === 1 ? 'entry' : 'entries'} ${span}`),
-        own ? h('span', { class: 'label' }, "See something you don't recognise? Change your password and tell an administrator.") : null,
-        total > PAGE ? [
-          h('button', { type: 'button', class: 'btn', disabled: f.offset === 0, onclick: () => { f.offset = Math.max(0, f.offset - PAGE); load(); } }, 'Previous'),
-          h('button', { type: 'button', class: 'btn', disabled: last >= total, onclick: () => { f.offset += PAGE; load(); } }, 'Next'),
-        ] : null));
+      pagerBar({ page: Math.floor(f.offset / PAGE), per: PAGE, total, noun: [`entry ${span}`, `entries ${span}`],
+        move: by => { f.offset = Math.max(0, f.offset + by * PAGE); load(); } }),
+      own ? h('div', { class: 'label', style: 'padding: 0 20px 14px' }, "See something you don't recognise? Change your password and tell an administrator.") : null);
   }
   async function load() {
     const mine = ++turn;

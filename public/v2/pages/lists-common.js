@@ -4,7 +4,7 @@
 
    No numbers are worked out here: the pages hand over devices and what to show
    about them, all of it from shared/fleet.js. */
-import { h, icon, setChildren, popover, anchor, modal, downloadCsv } from '../ui.js';
+import { h, icon, setChildren, popover, anchor, modal, downloadCsv, pagerBar } from '../ui.js';
 import { fleet } from '../fleet.js';
 import { fmt, pct, plural, relTime } from '../format.js';
 import { rememberDevices } from '../pages.js';
@@ -67,8 +67,6 @@ const CSS = `
 .mdm .lists-sort:hover { color: var(--text); }
 .mdm th[aria-sort="ascending"] .lists-sort, .mdm th[aria-sort="descending"] .lists-sort { color: var(--text); font-weight: 700; }
 .mdm .lists-sort .label { font-weight: 500; }
-.mdm .lists-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; border-top: var(--bw) solid var(--border); }
-.mdm .lists-foot > .sub { flex: 1 1 auto; }
 .mdm .lists-cols { padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
 .mdm .lists-col { min-height: 32px; padding: 0 4px; }
 .mdm .lists-box { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); pointer-events: none; }
@@ -86,8 +84,6 @@ const CSS = `
 .mdm .lists-item-meta { overflow-wrap: anywhere; }
 .mdm .lists-item-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 .mdm .lists-item-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
-.mdm .lists-phone-foot { display: flex; align-items: center; gap: 8px; padding: 12px 16px; }
-.mdm .lists-phone-foot > .sub { flex: 1 1 auto; }
 @media (max-width: 1023.98px) {
   .mdm .lists-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .mdm .lists-types, .mdm .lists-apps { gap: 12px; }
@@ -95,7 +91,6 @@ const CSS = `
   .mdm .lists-tools { gap: 10px; padding: 14px 16px; }
   .mdm .lists-search { max-width: none; }
   .mdm .lists-pills { padding: 0 16px 14px; }
-  .mdm .lists-foot { padding: 12px 16px; }
   .mdm .lists-col { min-height: 44px; }
   .mdm .lists-table th { white-space: normal; }
   .mdm .lists-sort { white-space: normal; text-align: left; }
@@ -453,18 +448,11 @@ export function deviceList(ctx, cfg) {
     });
   }
 
-  function footer(total, start, n) {
-    const pages = Math.ceil(total / PER_PAGE);
-    const range = total ? `${fmt(start + 1)}–${fmt(start + n)} of ${fmt(total)}` : '';
-    const text = !total ? `No ${many} to show` : (phone ? range : `Showing ${range} ${plural(total, plain)}`);
+  function footer(total) {
     const move = by => { ui.page += by; drawBody(); if (box.getBoundingClientRect().top < 0) box.scrollIntoView({ block: 'start' }); };
-    return h('div', { class: phone ? 'lists-phone-foot' : 'lists-foot' },
-      h('span', { class: 'sub', role: 'status' }, text),
-      pages > 1 ? [
-        h('button', { type: 'button', class: ['btn', touch && 'btn-touch'], disabled: ui.page <= 0, dataset: { page: 'prev' }, onclick: () => move(-1) }, 'Previous'),
-        h('button', { type: 'button', class: ['btn', touch && 'btn-touch'], disabled: ui.page >= pages - 1, dataset: { page: 'next' }, onclick: () => move(1) }, 'Next'),
-      ] : null);
+    return pagerBar({ page: ui.page, per: PER_PAGE, total, move, noun: [plain, many], touch: phone, empty: `No ${many} to show` });
   }
+
 
   const body = h('div', { class: 'lists-body' });
   /** Draw the rows again. refocus: the id of the sorted column whose header had the keyboard. */
@@ -472,7 +460,7 @@ export function deviceList(ctx, cfg) {
     const rows = current();
     ui.page = Math.min(Math.max(0, ui.page), Math.max(0, Math.ceil(rows.length / PER_PAGE) - 1));
     const start = ui.page * PER_PAGE, slice = rows.slice(start, start + PER_PAGE);
-    setChildren(body, phone ? phoneRows(slice) : table(slice), footer(rows.length, start, slice.length));
+    setChildren(body, phone ? phoneRows(slice) : table(slice), footer(rows.length));
     if (phone) drawSortSelect();
     if (refocus) body.querySelector(`.lists-sort[data-sort="${refocus}"]`)?.focus();
   }

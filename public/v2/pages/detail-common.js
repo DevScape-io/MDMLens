@@ -4,7 +4,7 @@
    device page.
 
    Every number and every judgement about a version comes from shared/fleet.js. */
-import { h, chip, emptyState, errorState } from '../ui.js';
+import { h, chip, emptyState, errorState, pagerBar } from '../ui.js';
 import { api } from '../api.js';
 import { fleet } from '../fleet.js';
 import { state, can } from '../state.js';
@@ -22,7 +22,6 @@ const CSS = `
 .mdm .detail-under { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .mdm .detail-rowlink { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--border); text-decoration: none; color: inherit; min-height: 44px; }
 .mdm .detail-rowlink:hover { background: var(--surface-2); }
-.mdm .detail-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; border-top: var(--bw) solid var(--border); }
 .mdm .detail-name { color: inherit; font-weight: 600; }
 .mdm .detail-item { display: flex; flex-direction: column; gap: 6px; }
 .mdm .detail-item-top { display: flex; align-items: center; gap: 8px; }
@@ -31,14 +30,14 @@ const CSS = `
 .mdm .detail-sect-flush .tbl th:first-child, .mdm .detail-sect-flush .tbl td:first-child { padding-left: 20px; }
 @media (min-width: 1024px) { .mdm .page-head:has([data-act="refresh-device"]) { align-items: flex-start; } }
 @media (max-width: 599.98px) {
-  .mdm .detail-foot { padding: 12px 16px; gap: 8px; }
   .mdm .sect.detail-sect > summary { padding: 0 16px; }
   .mdm .sect.detail-sect > div { padding: 0 16px 16px; }
   .mdm .page-head:has([data-act="refresh-device"]) { flex-wrap: nowrap; }
   .mdm .page-head:has([data-act="refresh-device"]) .page-title { flex: 1 1 0; overflow-wrap: anywhere; }
   .mdm .page-head:has([data-act="refresh-device"]) .page-actions { flex: 0 0 auto; order: 0; }
 }`;
-function ensureStyle() {
+/** Load these styles: pageHead() does it; a page that doesn't call it but uses the classes calls this. */
+export function ensureStyle() {
   if (document.getElementById('detail-pages-style')) return;
   document.head.append(h('style', { id: 'detail-pages-style' }, CSS));
 }
@@ -339,14 +338,10 @@ export function inventorySections(d, ctx) {
   return out.length ? h('section', { class: 'card', 'aria-label': 'Inventory details' }, out) : null;
 }
 
-/** Previous / Next under a list. keep[key] is the page number (from 0). */
-export function pager(ctx, key, start, shown, total, per) {
-  const phone = ctx.bp === 'phone', pages = Math.ceil(total / per), page = ctx.keep[key] || 0;
-  const label = total ? (phone ? `${fmt(start + 1)}–${fmt(start + shown)} of ${fmt(total)}` : `Showing ${fmt(start + 1)}–${fmt(start + shown)} of ${fmt(total)}`) : 'Nothing to show';
-  const move = by => () => { ctx.keep[key] = Math.max(0, page + by); ctx.rerender(); };
-  return h('div', { class: 'detail-foot' }, h('span', { class: 'sub', style: 'flex-grow: 1' }, label),
-    pages > 1 ? [
-      h('button', { type: 'button', class: ['btn', phone && 'btn-touch'], disabled: page <= 0, onclick: move(-1) }, 'Previous'),
-      h('button', { type: 'button', class: ['btn', phone && 'btn-touch'], disabled: page >= pages - 1, onclick: move(1) }, 'Next'),
-    ] : null);
+/** Previous / Next under a list. keep[key] is the page number (from 0).
+    noun: [one, many] for "1–10 of 48 devices". */
+export function pager(ctx, key, start, shown, total, per, noun = ['device', 'devices']) {
+  const page = ctx.keep[key] || 0;
+  return pagerBar({ page, per, total, noun, touch: ctx.bp === 'phone',
+    move: by => { ctx.keep[key] = Math.max(0, page + by); ctx.rerender(); } });
 }

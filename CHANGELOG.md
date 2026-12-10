@@ -3,6 +3,20 @@
 All notable changes to MDMLens are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+- **Compliance device lists** sit right under the figures and can be narrowed:
+  tabs for Not compliant, Can't be judged, Compliant and All (each with its
+  count), a search by name, serial, model or user, and filters by requirement,
+  reason and site. The figures, a requirement's Not met count and each reason
+  under "Why devices fail it" open the list that way. The CSV holds every
+  device that matches, on all pages. `#/compliance?status=failing&req=<id>`
+  links straight to a filtered list.
+- **Paging** looks the same under every list: the range and total on the
+  left, Previous · Page 2 of 5 · Next on the right (arrows only on a phone).
+  The Compliance page's pager had lost its styles.
+
 ## 1.1.0 — 2026-12-10
 
 ### Added
