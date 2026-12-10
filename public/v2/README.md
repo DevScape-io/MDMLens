@@ -23,7 +23,8 @@ in `/brand/`.
 | `fleet.js` | `shared/fleet.js` as a module. **Every number comes from it.** |
 | `format.js` | Numbers, percentages, dates, relative times. |
 | `ui.js` | `h()`, icons, states, toast, menus, dialogs, CSV. |
-| `pages/overview.js` | The Overview. Read it as the worked example. |
+| `pages/overview.js` | Home (the Overview). Read it as the worked example. |
+| `pages/insights.js` | Insights: a card for each page listed under Insights in the sidebar. |
 | `dashboard-view.js` | The stats dashboard's tiles, shared by `pages/dashboard.js` and the shared view `share.html` / `share.js` (`/share/<token>`). |
 
 ## Adding a page

@@ -58,7 +58,7 @@ async function render(ctx) {
 
   ctx.setHeader({ title: name, sub: '', refresh: false, actions: [refreshButton(ctx, url, ctx.bp !== 'desktop'), phone ? null : jamf] });
   const top = pageHead(ctx, {
-    crumbs: [{ label: 'Overview', href: '#/' }, { label: 'Computers', href: '#/computers' }, { label: name }],
+    crumbs: [{ label: 'Computers', href: '#/computers' }, { label: name }],
     under: [chips, seen, phone ? jamf : null],
   });
 

@@ -236,7 +236,7 @@ function requirementPage(ctx, f, reqs, manage) {
     title: phone ? 'Compliance' : r.name, sub: phone ? '' : `${s.describe} · ${about}`, refresh: true,
     actions: phone ? null : h('a', { class: 'btn', href: href('reports', { type: 'compliance' }) }, icon('download', 16), 'Compliance report'),
   });
-  pageHead(ctx, { crumbs: [{ label: 'Overview', href: '#/' }, { label: 'Compliance', href: '#/compliance' }, { label: r.name }] });
+  pageHead(ctx, { crumbs: [{ label: 'Insights', href: '#/insights' }, { label: 'Compliance', href: '#/compliance' }, { label: r.name }] });
   const nameBlock = phone ? h('div', h('div', { style: 'font-size: 18px; font-weight: 600; overflow-wrap: anywhere' }, r.name),
     h('div', { class: 'sub', style: 'margin-top: 2px; overflow-wrap: anywhere' }, s.describe), h('div', { class: 'label', style: 'margin-top: 2px' }, about)) : null;
   const noun = mac ? 'Mac' : 'device';

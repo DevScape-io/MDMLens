@@ -54,7 +54,7 @@ async function render(ctx) {
     refresh: true,
     actions: phone ? null : h('a', { class: 'btn', href: href('reports', { type: 'roles' }), dataset: { act: 'roles-report' } }, icon('download', 16), `${rt.name} roles report`),
   });
-  pageHead(ctx, { crumbs: [{ label: 'Overview', href: '#/' }, { label: rt.name }] });
+  pageHead(ctx, { crumbs: [{ label: 'Insights', href: '#/insights' }, { label: rt.name }] });
 
   /* ── Headline cards ── */
   const stat = (key, label, value, foot, tone) => h('div', { class: 'card stat-card', dataset: { stat: key }, style: phone ? 'padding: 12px; gap: 2px' : null },

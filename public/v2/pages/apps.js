@@ -96,7 +96,7 @@ async function render(ctx) {
     refresh: true,
     actions: phone ? null : h('a', { class: 'btn', href: href('reports', { type: 'apps' }) }, icon('download', 16), 'Tracked apps report'),
   });
-  pageHead(ctx, { crumbs: [{ label: 'Overview', href: '#/' }, specs.length > 1 ? { label: 'Tracked apps', href: '#/apps' } : { label: 'Tracked apps' }, { label: spec.name }] });
+  pageHead(ctx, { crumbs: [{ label: 'Insights', href: '#/insights' }, specs.length > 1 ? { label: 'Tracked apps', href: '#/apps' } : { label: 'Tracked apps' }, { label: spec.name }] });
   const nameBlock = phone ? h('div', h('div', { style: 'font-size: 18px; font-weight: 600; overflow-wrap: anywhere' }, spec.name),
     h('div', { class: 'mono', style: 'margin-top: 2px; overflow-wrap: anywhere' }, a.bundleId),
     h('div', { class: 'sub', style: 'margin-top: 2px' }, about)) : null;

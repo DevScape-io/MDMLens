@@ -1,4 +1,4 @@
-/* Overview: headline numbers, Needs attention, By site, Trends, OS versions
+/* Home (the Overview): headline numbers, Needs attention, By site, Trends, OS versions
    and (when the roles feature is on) roles by site.
 
    Every number comes from shared/fleet.js. The alerts are fleet.attentionAlerts,
@@ -54,7 +54,8 @@ async function render(ctx) {
   ctx.setHeader({
     sub: ctx.bp === 'tablet' ? count(total, 'device') : `${siteName(site)} · ${count(total, 'device')}`,
     refresh: true,
-    actions: desktop ? h('a', { class: 'btn', href: '#/reports' }, icon('download', 16), 'PDF report') : null,
+    actions: [can('viewDashboard') ? h('a', { class: ['btn', !desktop && 'btn-touch'], href: '#/dashboard', dataset: { act: 'dashboard' } }, icon('dashboard', 16), 'Dashboard') : null,
+      desktop ? h('a', { class: 'btn', href: '#/reports' }, icon('download', 16), 'PDF report') : null],
   });
 
   /* ── Headline cards ── */

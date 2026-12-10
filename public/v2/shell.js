@@ -1,21 +1,28 @@
 /* The frame around every page: navigation (sidebar ≥1024, icon rail 600–1023,
-   top bar + bottom tabs below 600), the site picker, the page heading with
-   Refresh, and the profile menu. The layout switches in theme.css; this file
+   top bar + bottom tabs below 600), the site picker, the page heading, Refresh
+   (in the sidebar's footer on a desktop, under the heading below that), and the
+   profile menu.
+
+   Four sections: Home, Devices, Insights and Reports, then Settings. The sidebar
+   lists the Insights pages under Insights; the rail and the phone tabs reach them
+   through the Insights page. The layout switches in theme.css; this file
    builds one set of elements that serves all three. */
 import { h, icon, logo, popover, anchor, setChildren } from './ui.js';
 import { state, on, can, user, roleLabel, setSite, setPrefs, SCHEMES, TEXT_SIZES, siteLimit, bp } from './state.js';
-import { ROUTES, sectionOf, routeAllowed, homeHash } from './pages.js';
+import { ROUTES, sectionOf, routeAllowed, homeHash, INSIGHT_SECTIONS } from './pages.js';
 import { loadFleet, loadDashboard, loadSites, refreshAll, isRefreshing, refreshProgress, progressText, cacheTime, settings, scope } from './data.js';
 import { agoText, fmtTime, fmtDate, initials } from './format.js';
 import { openSearch, searchShortcut } from './search.js';
 
 const navRoutes = () => ROUTES.filter(r => r.nav && routeAllowed(r, can) && (!r.nav.show || r.nav.show()));
 // Search looks through the device lists, so only accounts that may see devices have it.
-const homeLabel = () => (can('viewDevices') ? 'MDMLens, overview' : 'MDMLens, dashboard');
+const homeLabel = () => (can('viewDevices') ? 'MDMLens, home' : 'MDMLens, dashboard');
 const canSearch = () => settings.configured() && can('viewDevices');
 const tabOf = r => (typeof r.nav.tab === 'function' ? r.nav.tab() : r.nav.tab);
 const labelOf = r => (typeof r.nav.label === 'function' ? r.nav.label() : (r.nav.label || r.title));
-const hrefOf = r => '#/' + r.path;
+const hrefOf = r => (r.nav && r.nav.href ? r.nav.href() : '#/' + r.path);
+// An entry whose address is worked out (Devices) reads it again when clicked: it may have changed since the nav was drawn.
+const follow = r => (r.nav && r.nav.href ? e => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); location.hash = r.nav.href(); } } : null);
 
 /** Builds the shell inside `root`. onSignOut: called when Sign out is chosen.
     Returns { view, setHeader(header), setCurrent(section), focusHeading(), destroy() }. */
@@ -37,24 +44,32 @@ export function mountShell(root, { onSignOut }) {
     hidden: !canSearch() || null, dataset: { act: 'search' }, onclick: () => openSearch() }, icon('search', label ? 16 : 20), label ? [h('span', { style: 'flex-grow: 1; text-align: left' }, label), h('kbd', { class: 'kbd', 'aria-hidden': 'true' }, '/')] : null);
 
   function drawNav() {
-    const list = navRoutes(), main = list.filter(r => r.nav.group !== 'admin'), admin = list.filter(r => r.nav.group === 'admin');
+    const list = navRoutes(), main = list.filter(r => r.nav.group === 'main'), admin = list.filter(r => r.nav.group === 'admin');
+    const insights = list.filter(r => r.nav.group === 'insights');
+    const inInsights = INSIGHT_SECTIONS.includes(current);
+    // The sidebar marks the page itself; the rail and the tabs, which have no Insights sub-list, mark Insights for any of its pages.
     const cur = r => (sectionOf(r) === current ? 'page' : null);
-    const item = r => h('a', { class: 'nav-item', href: hrefOf(r), 'aria-current': cur(r) }, icon(r.nav.icon), labelOf(r));
+    const curSection = r => (sectionOf(r) === current || (r.path === 'insights' && inInsights) ? 'page' : null);
+    const item = r => h('a', { class: 'nav-item', href: hrefOf(r), 'aria-current': cur(r), onclick: follow(r) }, icon(r.nav.icon), labelOf(r));
+    const sub = r => h('a', { class: 'nav-item nav-sub', href: hrefOf(r), 'aria-current': cur(r) }, labelOf(r));
+    const sideItem = r => (r.path === 'insights'
+      ? h('div', { class: ['nav-group', inInsights && 'nav-group-open'] }, item(r), insights.length ? h('div', { class: 'nav-subs', role: 'group', 'aria-label': 'Insights' }, insights.map(sub)) : null)
+      : item(r));
     setChildren(side,
       h('a', { class: 'side-logo', href: homeHash(can), 'aria-label': homeLabel() }, logo()),
       sideSite,
       searchBtn('side-search', 'Search devices'),
-      h('div', { class: 'nav-list' }, main.map(item)),
+      h('div', { class: 'nav-list' }, main.map(sideItem)),
       h('div', { class: 'side-foot' }, h('hr', { class: 'divider', style: 'margin: 0 8px 8px' }), admin.map(item), sideStatus));
-    const railItem = r => h('a', { class: 'rail-item', href: hrefOf(r), 'aria-current': cur(r), 'aria-label': labelOf(r), title: labelOf(r) }, icon(r.nav.icon, 20));
+    const railItem = r => h('a', { class: 'rail-item', href: hrefOf(r), 'aria-current': curSection(r), 'aria-label': labelOf(r), title: labelOf(r), onclick: follow(r) }, icon(r.nav.icon, 20));
     setChildren(rail,
       h('a', { class: 'rail-logo', href: homeHash(can), 'aria-label': homeLabel() }, h('img', { src: '/brand/mdmlens-badge-cobalt.svg', alt: '', width: 40, height: 17 })),
       searchBtn('rail-item rail-search'),
       main.filter(r => r.nav.rail !== false).map(railItem),
       h('span', { style: 'margin-top: auto' }),
       admin.map(railItem));
-    setChildren(tabs, list.filter(r => tabOf(r)).map(r =>
-      h('a', { class: 'tab-item', href: hrefOf(r), 'aria-current': cur(r) }, icon(r.nav.icon, 20), tabOf(r))));
+    setChildren(tabs, list.filter(r => r.nav.group !== 'insights' && tabOf(r)).map(r =>
+      h('a', { class: 'tab-item', href: hrefOf(r), 'aria-current': curSection(r), onclick: follow(r) }, icon(r.nav.icon, 20), tabOf(r))));
   }
 
   /* ── Site picker: one per layout, all showing state.site ── */
@@ -95,7 +110,7 @@ export function mountShell(root, { onSignOut }) {
     const sync = (group, key) => group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[key] === state.prefs[key])));
     const go = (label, href) => h('a', { class: 'menu-item menu-item-touch-sm', href, onclick: () => close(false) }, label);
     // Pages the current layout's navigation has no room for.
-    const size = bp(), extra = navRoutes().filter(r => r.nav.group !== 'admin' && (size === 'phone' ? !tabOf(r) : (size === 'tablet' && r.nav.rail === false)));
+    const size = bp(), extra = navRoutes().filter(r => r.nav.group === 'main' && (size === 'phone' ? !tabOf(r) : (size === 'tablet' && r.nav.rail === false)));
     const adminRoute = ROUTES.find(r => r.path === 'settings');
     return [
       h('div', { class: 'menu-who' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, initials(u.name || u.username)),
@@ -146,20 +161,29 @@ export function mountShell(root, { onSignOut }) {
     siteControl({ id: 'site-top', cls: 'topbar-site' }));
   sitePickers.push({ wrap: sideSite, id: 'site-side', labelled: true });
 
+  // The sidebar's footer: the connection, how fresh the data is, Refresh, the version.
+  const sideFresh = h('span');
+  const sideRefresh = h('button', { type: 'button', class: 'btn btn-sm side-refresh', onclick: () => refreshAll() }, icon('refresh', 14), 'Refresh');
+  const sideVersion = h('span');
+  setChildren(sideStatus, h('span', { class: 'side-conn' }), sideFresh, sideRefresh, sideVersion);
+
   function drawStatus() {
     const t = cacheTime(), connected = settings.configured();
     const sameDay = t && new Date(t).toDateString() === new Date().toDateString();
     const v = state.status?.version, rel = state.status?.release;
-    setChildren(sideStatus,
-      connected ? 'Jamf Pro connected' : 'Jamf Pro not connected', h('br'),
-      t ? [`Cache refreshed ${sameDay ? fmtTime(t) : fmtDate(t)}`, h('br')] : null,
-      v ? `Version ${[rel, v === 'dev' ? 'dev build' : v.slice(0, 7)].filter(Boolean).join(' · ')}` : null);
-    const showRefresh = !!header.refresh && connected;
     const busyNow = isRefreshing();
+    const far = busyNow ? progressText(refreshProgress()) : '';
+    sideStatus.firstChild.textContent = connected ? 'Jamf Pro connected' : 'Jamf Pro not connected';
+    setChildren(sideFresh, busyNow ? (far ? `Refreshing: ${far}` : 'Refreshing from Jamf Pro…') : t ? `Data from ${sameDay ? fmtTime(t) : fmtDate(t)}` : '');
+    sideFresh.title = t && !busyNow ? (agoText(t) || '') : '';
+    sideRefresh.hidden = !connected;
+    sideRefresh.disabled = busyNow;
+    setChildren(sideRefresh, icon('refresh', 14), busyNow ? 'Refreshing…' : 'Refresh');
+    setChildren(sideVersion, v ? `Version ${[rel, v === 'dev' ? 'dev build' : v.slice(0, 7)].filter(Boolean).join(' · ')}` : '');
+    // Below 1024 there is no sidebar: the heading carries "Updated … · Refresh" on pages that show fleet data.
+    const showRefresh = !!header.refresh && connected;
     actions.hidden = !showRefresh && !extras.childNodes.length;
     updated.hidden = refreshBtn.hidden = !showRefresh;
-    // The sidebar already says "connected"; the narrow layouts have no sidebar.
-    const far = busyNow ? progressText(refreshProgress()) : '';
     setChildren(updated, busyNow ? (far ? `Refreshing: ${far}` : 'Refreshing from Jamf Pro…') : (agoText(t) || 'Not loaded yet'), h('span', { class: 'head-connected' }, ' · Jamf Pro connected'));
     refreshBtn.disabled = busyNow;
     refreshBtn.textContent = busyNow ? 'Refreshing…' : 'Refresh';

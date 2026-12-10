@@ -340,6 +340,12 @@ html, body { margin: 0; }
 .mdm .nav-list { display: flex; flex-direction: column; gap: 2px; }
 .mdm .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 2px; }
 .mdm .side-status { padding: 8px 12px 0; line-height: 1.6; }
+.mdm .nav-subs { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 4px 21px; padding-left: 8px; border-left: var(--bw) solid var(--border); }
+.mdm .nav-sub { min-height: 34px; padding: 0 10px; font-size: 13px; }
+.mdm .side-refresh { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; margin: 6px 0; padding: 0 10px; font-size: 12px; }
+.mdm .side-refresh[hidden] { display: none; }
+.mdm .side-status > span { display: block; }
+@media (min-width: 1024px) { .mdm .head-updated, .mdm .head-refresh { display: none; } }
 .mdm .rail { display: none; width: 68px; flex: none; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0; background: var(--surface); border-right: var(--bw) solid var(--border); position: sticky; top: 0; height: var(--vh); overflow-y: auto; }
 .mdm .rail-logo { display: flex; margin-bottom: 10px; border-radius: 6px; }
 .mdm .rail-logo img { display: block; border-radius: 4px; }
