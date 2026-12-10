@@ -161,7 +161,8 @@ app.use(express.static(path.join(__dirname, 'public'), {
 //   { jamf:    { baseUrl, clientId, clientSecret, updatedAt },
 //     display: { orgName, reportedBy, fiscalYearStartMonth,
 //                patchPolicy: { mac: { mode, version? }, ios: { mode, version? } },
-//                trackedApps: [{ name, bundleId, platform?: 'mac', sites?, targetVersion? }] },
+//                trackedApps: [{ name, bundleId, platform?: 'mac', sites?, targetVersion? }],
+//                requirements: [{ id, name, platform, kind, … }] },   — see lib/requirements.js
 //     access:  { requireTwoStep, idleMinutes },
 //     notify:  { … } }      — see "Notifications" below
 // users.json, sessions.json and access-log.jsonl are kept beside it.
@@ -225,6 +226,8 @@ function displaySettings() {
     // 1–12; the life-cycle report's fiscal years start in this month. Default July.
     fiscalYearStartMonth: Number.isInteger(d.fiscalYearStartMonth) && d.fiscalYearStartMonth >= 1 && d.fiscalYearStartMonth <= 12 ? d.fiscalYearStartMonth : 7,
     trackedApps: Array.isArray(d.trackedApps) ? d.trackedApps : [],
+    // Compliance requirements (lib/requirements.js): what every device at their sites must have.
+    requirements: Array.isArray(d.requirements) ? d.requirements : [],
     patchPolicy: { mac: policyRule(d.patchPolicy?.mac), ios: policyRule(d.patchPolicy?.ios) },
     // A device not seen (check-in / inventory) for this many days is flagged as stale.
     staleDays: Number.isInteger(d.staleDays) && d.staleDays >= 7 && d.staleDays <= 365 ? d.staleDays : 30,
@@ -245,6 +248,7 @@ function displaySettings() {
 // Patching policy: what counts as an up-to-date OS, per platform. See osTarget
 // in public/shared/fleet.js. Anything unrecognised falls back to "latest".
 const VERSION_RE = /^\d{1,5}(\.\d{1,5}){0,3}$/;
+const requirementsLib = require('./lib/requirements');
 function policyRule(raw) {
   if (raw?.mode === 'previous') return { mode: 'previous' };
   const version = String(raw?.version ?? '').trim();
@@ -941,6 +945,7 @@ app.get('/api/status', (req, res) => {
     reportedBy:         d.reportedBy,
     fiscalYearStartMonth: d.fiscalYearStartMonth,
     trackedApps:        scopeTrackedApps(siteScope(req), d.trackedApps),
+    requirements:       scopeTrackedApps(siteScope(req), d.requirements),
     patchPolicy:        d.patchPolicy,
     staleDays:          d.staleDays,
     refreshHours:       d.refreshHours,
@@ -1423,6 +1428,7 @@ const DOWNLOAD_KINDS = {
   'roles-csv':     'Device roles (CSV)',
   'trends-csv':    'Trends (CSV)',
   'replacement-csv': 'Replacement planning (CSV)',
+  'compliance-csv': 'Compliance (CSV)',
 };
 app.post('/api/log/download', async (req, res) => {
   const { kind, rows } = req.body ?? {};
@@ -1453,6 +1459,7 @@ app.get('/api/admin/config', requireCan('readSettings'), (req, res) => {
     reportedBy:      displaySettings().reportedBy,
     fiscalYearStartMonth: displaySettings().fiscalYearStartMonth,
     trackedApps:     scopeTrackedApps(siteScope(req), displaySettings().trackedApps),
+    requirements:    scopeTrackedApps(siteScope(req), displaySettings().requirements),
     patchPolicy:     displaySettings().patchPolicy,
     staleDays:       displaySettings().staleDays,
     refreshHours:    displaySettings().refreshHours,
@@ -1551,6 +1558,13 @@ function describeDisplayChange(a, b) {
   if (added.length) out.push(`tracked apps added: ${added.join(', ')}`);
   if (removed.length) out.push(`tracked apps removed: ${removed.join(', ')}`);
   if (edited.length) out.push(`tracked apps changed: ${edited.join(', ')}`);
+  const rWas = new Map(a.requirements.map(x => [x.id, x])), rNow = new Map(b.requirements.map(x => [x.id, x]));
+  const rAdded = b.requirements.filter(x => !rWas.has(x.id)).map(x => x.name);
+  const rRemoved = a.requirements.filter(x => !rNow.has(x.id)).map(x => x.name);
+  const rEdited = b.requirements.filter(x => rWas.has(x.id) && JSON.stringify(rWas.get(x.id)) !== JSON.stringify(x)).map(x => x.name);
+  if (rAdded.length) out.push(`compliance requirements added: ${rAdded.join(', ')}`);
+  if (rRemoved.length) out.push(`compliance requirements removed: ${rRemoved.join(', ')}`);
+  if (rEdited.length) out.push(`compliance requirements changed: ${rEdited.join(', ')}`);
   return out.length ? `Changed settings: ${out.join('; ')}` : null;
 }
 
@@ -1558,7 +1572,7 @@ function describeDisplayChange(a, b) {
 // apps. The page saves each one as it changes, so only the fields present in
 // the request are touched.
 app.put('/api/admin/display', requireCan('configure'), (req, res) => {
-  const { orgName, reportedBy, trackedApps, fiscalYearStartMonth, patchPolicy, staleDays, refreshHours, roleTool } = req.body ?? {};
+  const { orgName, reportedBy, trackedApps, requirements, fiscalYearStartMonth, patchPolicy, staleDays, refreshHours, roleTool } = req.body ?? {};
   const current = displaySettings();
   const next = { ...current };
   if (orgName !== undefined) next.orgName = String(orgName ?? '').trim().slice(0, 80);
@@ -1598,6 +1612,10 @@ app.put('/api/admin/display', requireCan('configure'), (req, res) => {
     try { next.trackedApps = normalizeTrackedApps(trackedApps); }
     catch (err) { return res.status(400).json({ error: err.message }); }
   }
+  if (requirements !== undefined) {
+    try { next.requirements = requirementsLib.normalizeRequirements(requirements); }
+    catch (err) { return res.status(400).json({ error: err.message }); }
+  }
 
   config.display = next;
   if (config.jamf) delete config.jamf.reportedBy;
@@ -1605,8 +1623,11 @@ app.put('/api/admin/display', requireCan('configure'), (req, res) => {
   // Each device cache only holds the apps of its platform that were tracked
   // when it was built (which sites an app applies to doesn't matter to it).
   const ids = (list, mac) => list.filter(a => (a.platform === 'mac') === mac).map(a => a.bundleId).sort().join('\n');
-  const macAppsChanged = ids(next.trackedApps, true) !== ids(current.trackedApps, true);
-  const appsChanged = macAppsChanged || ids(next.trackedApps, false) !== ids(current.trackedApps, false);
+  // …and only what the compliance requirements of its platform checked then.
+  const needsChanged = p => requirementsLib.needsKey(next.requirements, p) !== requirementsLib.needsKey(current.requirements, p);
+  const macAppsChanged = ids(next.trackedApps, true) !== ids(current.trackedApps, true) || needsChanged('mac');
+  const mobileNeedsChanged = needsChanged('mobile');
+  const appsChanged = macAppsChanged || mobileNeedsChanged || ids(next.trackedApps, false) !== ids(current.trackedApps, false);
   // The computer cache likewise holds only the Mac apps tracked then.
   if (macAppsChanged) {
     try { fs.rmSync(COMPUTERS_CACHE, { force: true }); } catch { /* ignore */ }
@@ -1614,7 +1635,7 @@ app.put('/api/admin/display', requireCan('configure'), (req, res) => {
   // …and the role read from the extension attribute that was chosen then.
   const roleKey = r => (r.enabled && r.attribute ? r.attribute.toLowerCase() : '');
   const rolesChanged = roleKey(next.roleTool) !== roleKey(current.roleTool);
-  if (ids(next.trackedApps, false) !== ids(current.trackedApps, false) || rolesChanged) {
+  if (ids(next.trackedApps, false) !== ids(current.trackedApps, false) || rolesChanged || mobileNeedsChanged) {
     try { fs.rmSync(MOBILE_CACHE, { force: true }); } catch { /* ignore */ }
   }
   console.log(`[admin] Display settings saved (${Object.keys(req.body ?? {}).join(', ') || 'no changes'})`);
@@ -1641,6 +1662,40 @@ app.get('/api/admin/mobile-attributes', requireCan('readSettings'), async (_req,
   } catch (err) {
     res.json({ attributes: [], error: `Could not reach Jamf Pro (${err.message}). Type the name instead.` });
   }
+});
+
+// Names to choose from when writing a compliance requirement: the extension
+// attributes and configuration profiles of one platform in Jamf Pro. Each list
+// is read on its own; one the API role may not read comes back empty with why.
+const REQUIREMENT_LOOKUPS = {
+  mac: {
+    attributes: { path: '/JSSResource/computerextensionattributes', list: d => d?.computer_extension_attributes?.computer_extension_attribute ?? d?.computer_extension_attributes, privilege: 'Read Computer Extension Attributes' },
+    profiles: { path: '/JSSResource/osxconfigurationprofiles', list: d => d?.os_x_configuration_profiles?.os_x_configuration_profile ?? d?.os_x_configuration_profiles, privilege: 'Read macOS Configuration Profiles' },
+  },
+  mobile: {
+    attributes: { path: '/JSSResource/mobiledeviceextensionattributes', list: d => d?.mobile_device_extension_attributes?.mobile_device_extension_attribute ?? d?.mobile_device_extension_attributes, privilege: 'Read Mobile Device Extension Attributes' },
+    profiles: { path: '/JSSResource/mobiledeviceconfigurationprofiles', list: d => d?.configuration_profiles?.configuration_profile ?? d?.configuration_profiles, privilege: 'Read iOS Configuration Profiles' },
+  },
+};
+app.get('/api/admin/requirement-lookups', requireCan('readSettings'), async (req, res) => {
+  const platform = req.query.platform === 'mac' ? 'mac' : 'mobile';
+  if (!isConfigured()) return res.json({ attributes: [], profiles: [], notes: [] });
+  const notes = [], out = {};
+  await Promise.all(Object.entries(REQUIREMENT_LOOKUPS[platform]).map(async ([key, l]) => {
+    out[key] = [];
+    try {
+      const r = await jamfRequest('GET', l.path);
+      if (r.status !== 200) {
+        notes.push(r.status === 401 || r.status === 403 ? `To list ${key === 'profiles' ? 'profiles' : 'extension attributes'}, add the "${l.privilege}" privilege to the API role, or type the name.`
+          : `Jamf Pro returned ${r.status} for the list of ${key === 'profiles' ? 'profiles' : 'extension attributes'}. Type the name instead.`);
+        return;
+      }
+      out[key] = [...new Set(asList(l.list(r.data)).map(x => String(x?.name ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    } catch (err) {
+      notes.push(`Could not reach Jamf Pro (${err.message}). Type the name instead.`);
+    }
+  }));
+  res.json({ attributes: out.attributes, profiles: out.profiles, notes: [...new Set(notes)] });
 });
 
 // The raw debug dumps are for an owner only.
@@ -1741,16 +1796,20 @@ async function getComputers(force = false) {
     progressStart('computers');
     const onPage = (done, total) => progressTo('computers', done, total);
     const url = sections => '/api/v1/computers-inventory?' + sections.map(x => `section=${x}`).join('&');
-    // Installed apps only when a Mac app is tracked: the section is large.
-    const macApps = new Set(displaySettings().trackedApps.filter(a => a.platform === 'mac').map(a => a.bundleId));
-    let raw;
+    // Installed apps only when a Mac app is tracked or required: the section is
+    // large. Profiles and extension attributes only when a requirement checks them.
+    const needs = requirementsLib.needsOf(displaySettings().requirements, 'mac');
+    const macApps = new Set([...displaySettings().trackedApps.filter(a => a.platform === 'mac').map(a => a.bundleId), ...needs.apps]);
+    const extras = [...(macApps.size ? ['APPLICATIONS'] : []), ...(needs.profiles.size ? ['CONFIGURATION_PROFILES'] : []), ...(needs.attributes.size ? ['EXTENSION_ATTRIBUTES'] : [])];
+    let raw, gotExtras = extras.length > 0;
     try {
       try {
         try {
-          raw = await fetchAllPages(url(macApps.size ? [...COMPUTER_SECTIONS_STORAGE, 'APPLICATIONS'] : COMPUTER_SECTIONS_STORAGE), { strict: true, onPage });
+          raw = await fetchAllPages(url([...COMPUTER_SECTIONS_STORAGE, ...extras]), { strict: true, onPage });
         } catch (err) {
-          if (!macApps.size) throw err;
-          console.warn(`[computers] Inventory with the applications section failed (${err.message}); retrying without it`);
+          if (!extras.length) throw err;
+          gotExtras = false;
+          console.warn(`[computers] Inventory with the ${extras.join(', ').toLowerCase()} section${extras.length > 1 ? 's' : ''} failed (${err.message}); retrying without; tracked Mac apps and compliance requirements on Macs can't be judged until it works`);
           raw = await fetchAllPages(url(COMPUTER_SECTIONS_STORAGE), { strict: true, onPage });
         }
       } catch (err) {
@@ -1797,10 +1856,15 @@ async function getComputers(force = false) {
         activationLockEnabled:      typeof c.security?.activationLockEnabled === 'boolean' ? c.security.activationLockEnabled : null,
         recoveryLockEnabled:        typeof c.security?.recoveryLockEnabled === 'boolean' ? c.security.recoveryLockEnabled : null,
         mdmProfileExpires:          c.general?.mdmProfileExpiration ?? null,
-        // The tracked Mac apps installed, matched by bundle ID like the mobile ones.
-        applications:               asList(c.applications)
+        // The tracked and required Mac apps installed, matched by bundle ID like
+        // the mobile ones; null when they were wanted but could not be read.
+        applications:               macApps.size && !gotExtras ? null : asList(c.applications)
           .map(a => ({ name: a?.name ?? '', version: String(a?.version ?? a?.shortVersion ?? ''), bundleId: String(a?.bundleId ?? a?.identifier ?? '').trim().toLowerCase() }))
           .filter(a => macApps.has(a.bundleId)),
+        // What the compliance requirements check; left out when not read.
+        ...(needs.profiles.size && gotExtras ? { profiles: requirementsLib.pickProfiles(c.configurationProfiles, needs.profiles) } : {}),
+        ...(needs.attributes.size && gotExtras ? { attributes: requirementsLib.pickAttributes([c.extensionAttributes, c.general?.extensionAttributes,
+          c.hardware?.extensionAttributes, c.operatingSystem?.extensionAttributes, c.userAndLocation?.extensionAttributes, c.purchasing?.extensionAttributes], needs.attributes) } : {}),
       };
     });
     saveCache(COMPUTERS_CACHE, computers);
@@ -1941,15 +2005,20 @@ let mobileSource = { via: null, at: null, note: '' };   // how the last refresh 
 
 function mobileFetchSettings() {
   const roleTool = displaySettings().roleTool;
+  const needs = requirementsLib.needsOf(displaySettings().requirements, 'mobile');
   return {
-    // Admin-configured apps to track, matched by bundle ID (exact, case-
-    // insensitive) so unrelated apps with similar names are never counted.
-    tracked: new Set(displaySettings().trackedApps.filter(a => a.platform !== 'mac').map(a => a.bundleId)),
+    // Admin-configured apps to track or require, matched by bundle ID (exact,
+    // case-insensitive) so unrelated apps with similar names are never counted.
+    tracked: new Set([...displaySettings().trackedApps.filter(a => a.platform !== 'mac').map(a => a.bundleId), ...needs.apps]),
     // The role extension attribute, when the admin has turned that on.
     roleAttr: roleTool.enabled ? roleTool.attribute.toLowerCase() : '',
+    // What the compliance requirements check: profiles and extension attributes.
+    profiles: needs.profiles,
+    attributes: needs.attributes,
+    readProfiles: needs.profiles.size > 0,
   };
 }
-const classicSubset = roleAttr => `General&Applications&Purchasing&Location${roleAttr ? '&ExtensionAttributes' : ''}`;
+const classicSubset = opts => `General&Applications&Purchasing&Location${opts.roleAttr || opts.attributes?.size ? '&ExtensionAttributes' : ''}${opts.readProfiles ? '&ConfigurationProfiles' : ''}`;
 
 // Compares a few Jamf Pro API devices with the same devices read from the
 // Classic API. Answers null when they agree, else a short reason.
@@ -1959,7 +2028,7 @@ async function spotCheckMobile(devices, opts) {
   const picks = [];
   for (let i = Math.floor(step / 2); i < devices.length && picks.length < MOBILE_SPOT_CHECKS; i += step) picks.push(devices[i]);
   for (const d of picks) {
-    const r = await jamfRequest('GET', `/JSSResource/mobiledevices/id/${encodeURIComponent(d.id)}/subset/${classicSubset(opts.roleAttr)}`);
+    const r = await jamfRequest('GET', `/JSSResource/mobiledevices/id/${encodeURIComponent(d.id)}/subset/${classicSubset(opts)}`);
     if (r.status !== 200) return `the Classic API answered ${r.status} for device ${d.id}`;
     const md = r.data?.mobile_device ?? {}, g = md.general ?? {};
     // The subset's General block carries the list fields too.
@@ -1972,8 +2041,19 @@ async function spotCheckMobile(devices, opts) {
 }
 
 async function fetchMobileModern(opts) {
-  const sections = ['GENERAL', 'HARDWARE', 'USER_AND_LOCATION', 'PURCHASING', 'APPLICATIONS', ...(opts.roleAttr ? ['EXTENSION_ATTRIBUTES'] : [])];
-  const raw = await fetchAllPages('/api/v2/mobile-devices/detail?' + sections.map(s => `section=${s}`).join('&'), { strict: true, onPage: opts.onProgress });
+  const sections = ['GENERAL', 'HARDWARE', 'USER_AND_LOCATION', 'PURCHASING', 'APPLICATIONS', ...(opts.roleAttr || opts.attributes?.size ? ['EXTENSION_ATTRIBUTES'] : [])];
+  const url = list => '/api/v2/mobile-devices/detail?' + list.map(s => `section=${s}`).join('&');
+  let raw;
+  try {
+    raw = await fetchAllPages(url(opts.readProfiles ? [...sections, 'PROFILES'] : sections), { strict: true, onPage: opts.onProgress });
+  } catch (err) {
+    // An older Jamf Pro, or an API role without the privilege, may refuse the
+    // profiles section: read the rest, and leave profile requirements unjudged.
+    if (!opts.readProfiles) throw err;
+    console.warn(`[mobile] The profiles section failed (${err.message}); reading without it, so profile requirements on mobile devices can't be judged`);
+    opts.readProfiles = false;
+    raw = await fetchAllPages(url(sections), { strict: true, onPage: opts.onProgress });
+  }
   const seen = new Set(), devices = [];
   for (const x of raw) {
     const d = mobileFromDetail(x, opts);
@@ -1992,7 +2072,7 @@ async function fetchMobileClassic(opts) {
   if (listRes.status !== 200) throw new Error(`Jamf API returned ${listRes.status}`);
   const list = asList(listRes.data?.mobile_devices, 'mobile_device');
   console.log(`[mobile] Fetching details for ${list.length} devices (20 concurrent)…`);
-  const subset = classicSubset(opts.roleAttr);
+  const subset = classicSubset(opts);
   if (opts.onProgress) opts.onProgress(0, list.length);
   const details = await mapConcurrent(list, async (d) => {
     const r = await jamfRequest('GET', `/JSSResource/mobiledevices/id/${d.id}/subset/${subset}`);
@@ -2019,7 +2099,7 @@ async function getMobile(force = false) {
       via = 'classic-api';
       note = err.message;
       console.warn(`[mobile] Jamf Pro API not used (${err.message}); using the Classic API`);
-      devices = await fetchMobileClassic(opts);
+      devices = await fetchMobileClassic({ ...opts, readProfiles: opts.profiles.size > 0 });
     }
     mobileSource = { via, at: Date.now(), note };
     saveCache(MOBILE_CACHE, devices);
@@ -2458,6 +2538,9 @@ async function reportOptions(type, variant, body, scope = null) {
     mobile:       scopeDevices(scope, mobile.data),
     sites:        scope ? Object.fromEntries(Object.entries(names).filter(([k]) => scope.has(k))) : names,
     trackedApps:  scopeTrackedApps(scope, display.trackedApps),
+    requirements: scopeTrackedApps(scope, display.requirements),
+    // The compliance report: Macs, iPhones and iPads, or both together.
+    compliancePlatform: ['mac', 'mobile'].includes(body.platform) ? body.platform : 'all',
     patchPolicy:  display.patchPolicy,
     orgName:      display.orgName.trim() || 'Your organization',
     reportedBy:   display.reportedBy.trim() || 'Endpoint Engineering',
@@ -2550,7 +2633,7 @@ app.post('/api/reports/estimate', requireConfigured, async (req, res) => {
   try {
     const options = await reportOptions(type, variant, body, scope);
     // What can't be made depends on the data in view, so it is remembered per scope.
-    const key = `${options.dataAsOf}|${options.history.length}|${JSON.stringify([options.trackedApps, options.roleTool])}|${scope ? [...scope].sort().join(',') : '*'}`;
+    const key = `${options.dataAsOf}|${options.history.length}|${JSON.stringify([options.trackedApps, options.requirements, options.roleTool])}|${scope ? [...scope].sort().join(',') : '*'}`;
     if (blockedMemo.key !== key) {
       const blocked = {};
       for (const t of REPORT_TYPES) {
@@ -2989,6 +3072,7 @@ async function readApi(req, res) {
       computers: C, mobile: M, fleetComputers: computers.data, fleetMobile: mobile.data,
       targets: fleet.fleetTargets(computers.data, mobile.data, display.patchPolicy),
       staleDays: display.staleDays, trackedApps: scopeTrackedApps(scope, display.trackedApps),
+      requirements: scopeTrackedApps(scope, display.requirements),
       services: loadCache(SERVICES_CACHE)?.data?.checks,
     }).filter(a => !off.has(a.id)).map(a => ({ id: a.id, count: a.n, level: a.tone === 'bad' ? 'critical' : 'warning', name: a.name, title: a.title }));
     return res.json({ alerts, cachedAt: Math.min(computers.ts, mobile.ts) });
@@ -3225,7 +3309,7 @@ function currentAlerts() {
   return {
     alerts: fleet.attentionAlerts({
       computers: cc.data, mobile: mc.data, targets: fleet.fleetTargets(cc.data, mc.data, display.patchPolicy),
-      staleDays: display.staleDays, trackedApps: display.trackedApps,
+      staleDays: display.staleDays, trackedApps: display.trackedApps, requirements: display.requirements,
       services: loadCache(SERVICES_CACHE)?.data?.checks,
     }),
     disabled: loadAlerts().disabled,

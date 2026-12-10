@@ -87,7 +87,7 @@ async function render(ctx) {
     const connSlot = h('div', { style: 'display: contents' });
     S.drawConn = note => setChildren(connSlot, connectionCard(S, note));
     S.drawConn();
-    const serverCards = [orgCard(S), patchCard(S), rolesCard(S), appsCard(S), notificationsCard(S), twoStepCard(S), idleCard(S)];
+    const serverCards = [orgCard(S), patchCard(S), rolesCard(S), appsCard(S), requirementsCard(S), notificationsCard(S), twoStepCard(S), idleCard(S)];
     const readOnly = S.ro ? h('div', { class: 'banner admin-ro', role: 'note' }, h('span', { style: 'flex: 1 1 260px' },
       can('manageUsers')
         ? 'The server settings below are read-only. Only an Owner can change the Jamf Pro connection and server settings.'
@@ -195,6 +195,8 @@ function connectionCard(S, note) {
       h('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px' }, privileges.map(p => chip(p))),
       h('div', { class: 'field-label', style: 'margin-top: 10px' }, 'Optional, for the Health page'),
       h('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px' }, optionalPrivileges.map(p => chip(p))),
+      h('div', { class: 'field-label', style: 'margin-top: 10px' }, 'Optional, to pick names when writing compliance requirements'),
+      h('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px' }, ['Read Computer Extension Attributes', 'Read Mobile Device Extension Attributes', 'Read macOS Configuration Profiles', 'Read iOS Configuration Profiles'].map(p => chip(p))),
       h('div', { class: 'field-help' }, 'Without one of these, what it covers is shown as not checked. Removing the connection stops the dashboard for everyone and asks you to confirm.')));
 }
 
@@ -492,6 +494,179 @@ function appsCard(S) {
       h('button', { type: 'button', class: ['btn', S.touch], style: phone ? 'flex: 1 1 100%' : null, disabled: ro, onclick: add }, 'Add app'),
       h('div', { style: 'flex-basis: 100%', class: 'admin-inline' }, h('span', { class: 'label' }, `Removing an app can be undone straight afterwards. Up to ${MAX_APPS} apps.`), ro ? null : note.el),
       err),
+    list);
+}
+
+/* ── Compliance requirements ───────────────────────────────────── */
+const MAX_REQUIREMENTS = 50;
+// The four kinds as the editor offers them; 'running' is an app with a check.
+const REQ_KINDS = [
+  ['app', 'App is installed'],
+  ['running', 'App is installed and running'],
+  ['profile', 'Configuration profile is installed'],
+  ['attribute', 'Extension attribute has a value'],
+];
+const REQ_MATCHES = [['is', 'is'], ['contains', 'contains'], ['any', 'has any value']];
+const reqPlatformWord = r => (r.platform === 'mac' ? 'Mac' : 'iPhone and iPad');
+function requirementsCard(S) {
+  const ro = S.ro, phone = S.phone, note = saveNote('Changes save straight away.');
+  let reqs = (S.config.requirements || []).map(r => ({ ...r }));
+  const lookups = {};          // platform → Promise of { attributes, profiles, notes }
+  const list = h('div');
+  const reqSites = r => sitesText(r.sites && r.sites.length ? r.sites : null, S.names);
+  const lookup = platform => (lookups[platform] ||= ro ? Promise.resolve({ attributes: [], profiles: [], notes: [] })
+    : api.get(`/api/admin/requirement-lookups?platform=${platform}`).catch(err => { if (quiet(err)) throw err; return { attributes: [], profiles: [], notes: ['Could not look up names in Jamf Pro. Type them instead.'] }; }));
+
+  async function save(after) {
+    const data = await saveDisplay(note, { requirements: reqs }, () => save(after));
+    if (!data) return false;
+    reqs = (data.requirements || []).map(r => ({ ...r }));       // the server names new ones
+    S.config.requirements = reqs;
+    draw();
+    after?.();
+    if (data.appsChanged) refreshAll();       // the device lists only hold what the requirements checked when they were read
+    return true;
+  }
+  function remove(r) {
+    const index = reqs.indexOf(r);
+    if (index < 0) return;
+    reqs.splice(index, 1);
+    draw();
+    save(() => toast(`Removed ${r.name}`, { action: { label: 'Undo', onClick: () => {
+      if (!reqs.some(x => x.id === r.id)) reqs.splice(Math.min(index, reqs.length), 0, r);
+      draw(); save();
+    } } }));
+  }
+
+  // The editor: a new requirement (r = null) or an existing one.
+  function edit(r) {
+    const kindOf = x => (!x ? 'running' : x.kind === 'app' ? (x.check ? 'running' : 'app') : x.kind);
+    const t = phone;
+    const name = field({ label: 'Name', value: r?.name || '', maxlength: 80, placeholder: 'For example CrowdStrike Falcon', autocomplete: 'off', touch: t,
+      help: 'How it appears on the Compliance page, in alerts and in reports.' });
+    const platform = field({ label: 'Applies to', tag: 'select', touch: t,
+      children: [h('option', { value: 'mac' }, 'Macs'), h('option', { value: 'mobile' }, 'iPhone and iPad')] });
+    platform.input.value = r ? r.platform : 'mac';
+    const kind = field({ label: 'Requirement', tag: 'select', touch: t, children: REQ_KINDS.map(([v, label]) => h('option', { value: v }, label)) });
+    kind.input.value = kindOf(r);
+    const bundle = field({ label: 'Bundle ID', value: r?.bundleId || '', placeholder: 'com.example.app', mono: true, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'none', touch: t,
+      help: 'Matched exactly, as Jamf Pro reports it under installed apps.' });
+    const minVersion = field({ label: 'Minimum version', value: r?.minVersion || '', placeholder: 'Any version', mono: true, inputmode: 'decimal', maxlength: 23, autocomplete: 'off', touch: t,
+      help: 'Optional. An older version counts as not met.' });
+    const profileList = nextId('req-profiles'), attrList = nextId('req-attrs');
+    const profile = field({ label: 'Profile identifier or name', value: r?.profile || '', maxlength: 200, list: profileList, placeholder: 'com.example.profile or its name', autocomplete: 'off', spellcheck: 'false', touch: t,
+      help: 'Matched against the identifier and the name of the profiles installed on the device.' });
+    const attribute = field({ label: 'Extension attribute', value: r?.check?.attribute || '', maxlength: 200, list: attrList, placeholder: 'Name in Jamf Pro', autocomplete: 'off', spellcheck: 'false', touch: t });
+    const match = field({ label: 'Its value', tag: 'select', touch: t, children: REQ_MATCHES.map(([v, label]) => h('option', { value: v }, label)) });
+    match.input.value = r?.check?.match || 'is';
+    const value = field({ label: 'Value', value: r?.check?.value || '', maxlength: 200, placeholder: 'For example Running', autocomplete: 'off', touch: t,
+      help: 'Not case-sensitive.' });
+    const runningHelp = h('div', { class: 'field-help' }, 'Jamf Pro does not report whether an app is running, so an extension attribute has to. Many security agents ship one: CrowdStrike, for one, offers an attribute that reports the Falcon sensor state. Name it with the value it shows when running.');
+    const lookupNote = h('div', { class: 'field-help' });
+    const datalists = [h('datalist', { id: profileList }), h('datalist', { id: attrList })];
+    const sites = sitePicker({ keys: allSiteKeys(S, r?.sites || []), names: S.names, chosen: r?.sites || null, legend: 'Required at', help: 'Only managed devices at the ticked sites are checked.' });
+    const slot = h('div', { class: 'admin-slot' });
+    const show = (f, on) => { f.el.hidden = !on; };
+    function layout() {
+      const k = kind.input.value, checks = k === 'running' || k === 'attribute';
+      show(bundle, k === 'app' || k === 'running'); show(minVersion, k === 'app' || k === 'running');
+      show(profile, k === 'profile');
+      show(attribute, checks); show(match, checks); show(value, checks && match.input.value !== 'any');
+      runningHelp.hidden = k !== 'running';
+      lookupNote.hidden = !(checks || k === 'profile') || !lookupNote.textContent;
+    }
+    async function fillLookups() {
+      const p = platform.input.value;
+      const j = await lookup(p).catch(() => null);
+      if (!j || platform.input.value !== p) return;
+      setChildren(datalists[0], j.profiles.map(n => h('option', { value: n })));
+      setChildren(datalists[1], j.attributes.map(n => h('option', { value: n })));
+      lookupNote.textContent = j.notes.length ? j.notes.join(' ')
+        : `Found ${fmt(j.attributes.length)} ${p === 'mac' ? 'computer' : 'mobile device'} extension ${plural(j.attributes.length, 'attribute')} and ${fmt(j.profiles.length)} ${plural(j.profiles.length, 'profile')} in Jamf Pro to pick from.`;
+      layout();
+    }
+    kind.input.addEventListener('change', layout);
+    match.input.addEventListener('change', layout);
+    platform.input.addEventListener('change', fillLookups);
+    layout(); fillLookups();
+
+    function collect() {
+      const k = kind.input.value, err = text => { setChildren(slot, message('error', text)); return null; };
+      const out = { ...(r?.id ? { id: r.id } : {}), name: name.input.value.trim(), platform: platform.input.value, kind: k === 'running' ? 'app' : k };
+      if (k === 'app' || k === 'running') {
+        out.bundleId = bundle.input.value.trim().toLowerCase();
+        if (!out.bundleId) { bundle.input.focus(); return err("Enter the app's bundle ID."); }
+        if (!BUNDLE_RE.test(out.bundleId)) { bundle.input.focus(); return err(`"${out.bundleId}" doesn't look like a bundle ID (e.g. com.example.app).`); }
+        const v = minVersion.input.value.trim();
+        if (v && !VERSION_RE.test(v)) { minVersion.input.focus(); return err('A minimum version is numbers and dots, e.g. 7.10.'); }
+        if (v) out.minVersion = v;
+      }
+      if (k === 'profile') {
+        out.profile = profile.input.value.trim();
+        if (!out.profile) { profile.input.focus(); return err("Enter the profile's identifier or name."); }
+      }
+      if (k === 'running' || k === 'attribute') {
+        const check = { attribute: attribute.input.value.trim(), match: match.input.value, value: value.input.value.trim() };
+        if (!check.attribute) { attribute.input.focus(); return err('Name the extension attribute to check.'); }
+        if (check.match !== 'any' && !check.value) { value.input.focus(); return err(`Enter the value ${check.attribute} must ${check.match === 'contains' ? 'contain' : 'show'}.`); }
+        if (check.match === 'any') delete check.value;
+        out.check = check;
+      }
+      const chosen = sites.value();
+      if (chosen) out.sites = chosen;
+      if (!out.name) out.name = out.bundleId || out.profile || out.check?.attribute || '';
+      return out;
+    }
+    modal({ title: r ? `Edit ${r.name}` : 'Add a compliance requirement', sub: r ? fleet.reqDescribe(r) : 'Something every managed device it applies to must have.', width: 520,
+      body: [slot, name.el, h('div', { class: 'admin-grid' }, platform.el, kind.el), runningHelp, bundle.el, minVersion.el, profile.el,
+        h('div', { class: 'admin-grid' }, attribute.el, match.el), value.el, lookupNote, datalists, sites.el],
+      actions: close => [
+        r ? h('button', { type: 'button', class: 'btn btn-danger', onclick: () => { close(); remove(r); } }, 'Remove') : null,
+        h('button', { type: 'button', class: 'btn', onclick: () => close() }, 'Cancel'),
+        h('button', { type: 'button', class: 'btn btn-primary', onclick: async () => {
+          const out = collect();
+          if (!out) return;
+          if (!r && reqs.length >= MAX_REQUIREMENTS) { setChildren(slot, message('error', `Set at most ${MAX_REQUIREMENTS} requirements.`)); return; }
+          const index = r ? reqs.indexOf(r) : -1;
+          const before = reqs.slice();
+          if (index >= 0) reqs[index] = out; else reqs.push(out);
+          close();
+          draw();
+          if (!(await save())) { reqs = before; draw(); }
+        } }, r ? 'Save' : 'Add requirement'),
+      ] });
+  }
+
+  function draw() {
+    if (!reqs.length) return setChildren(list, h('div', { class: 'sub', style: `padding: 0 ${phone ? 16 : 24}px 16px` }, 'No compliance requirements yet.'));
+    if (phone) {
+      return setChildren(list, reqs.map(r => h('div', { class: 'row', style: 'padding: 12px 16px' },
+        h('div', { class: 'row-main admin-wrap' }, h('div', { style: 'font-weight: 500' }, r.name), h('div', { class: 'label' }, fleet.reqDescribe(r)),
+          h('div', { class: 'label' }, `${reqPlatformWord(r)} · ${reqSites(r)}`)),
+        ro ? null : h('button', { type: 'button', class: 'btn btn-touch', 'aria-label': `Edit ${r.name}`, onclick: () => edit(r) }, 'Edit'))));
+    }
+    return setChildren(list, h('div', { class: 'scroll-x' }, h('table', { class: 'tbl' },
+      h('thead', h('tr', h('th', { scope: 'col', class: 'admin-first' }, 'Requirement'), h('th', { scope: 'col' }, 'What is checked'), h('th', { scope: 'col' }, 'On'), h('th', { scope: 'col' }, 'Required at'), h('th'))),
+      h('tbody', reqs.map(r => h('tr',
+        h('td', { class: 'admin-first', style: 'font-weight: 500' }, r.name),
+        h('td', { style: 'overflow-wrap: anywhere' }, fleet.reqDescribe(r)),
+        h('td', { style: 'white-space: nowrap' }, reqPlatformWord(r)),
+        h('td', reqSites(r)),
+        h('td', { class: 'r admin-last', style: 'white-space: nowrap' }, ro ? null : [
+          h('button', { type: 'button', class: 'btn', 'aria-label': `Edit ${r.name}`, onclick: () => edit(r) }, 'Edit'), ' ',
+          h('button', { type: 'button', class: 'btn btn-icon', style: 'width: auto; padding: 0 8px; color: var(--bad)', 'aria-label': `Remove ${r.name}`, onclick: () => remove(r) }, 'Remove')])))))));
+  }
+  S.ticks.push(() => { if (!list.contains(document.activeElement)) draw(); });      // site names may have arrived
+  draw();
+  const pad = phone ? 16 : 24;
+  return h('section', { class: 'card', 'aria-labelledby': 'req-h' },
+    h('div', { class: 'admin-head' }, h('div', { style: 'flex: 1 1 280px; min-width: 0' }, h('h2', { class: 'h2', id: 'req-h' }, 'Compliance requirements'),
+      h('div', { class: 'sub', style: 'margin-top: 2px' }, phone ? 'What every Mac, iPhone or iPad must have.'
+        : 'What every managed Mac, iPhone or iPad must have: an app (optionally running), a configuration profile or an extension attribute value. Devices that miss one appear on the Compliance page and in Needs attention.'))),
+    h('div', { style: `display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 0 ${pad}px 16px` },
+      h('button', { type: 'button', class: ['btn btn-primary', S.touch], style: phone ? 'flex: 1 1 100%' : null, disabled: ro, onclick: () => edit(null) }, 'Add requirement'),
+      h('span', { class: 'label', style: 'flex: 1 1 240px' }, `Removing one can be undone straight afterwards. Up to ${MAX_REQUIREMENTS}. Adding one that checks something new reloads the inventory, which can take a minute.`),
+      ro ? null : note.el),
     list);
 }
 

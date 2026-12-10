@@ -360,6 +360,127 @@ function appStats(spec, devices, fleet) {
   };
 }
 
+/* ── Compliance requirements ───────────────────────────────── */
+/* What every managed Mac, or every managed iPhone and iPad, at a requirement's
+   sites must have (Admin settings → Compliance requirements; checked on the
+   server by lib/requirements.js). Unlike a tracked app, a requirement is
+   expected on every device it applies to, so "not installed" counts against it.
+     kind 'app'        installed (bundleId), at minVersion or newer when set, and
+                       when `check` is set an extension attribute says it is running
+     kind 'profile'    a configuration profile is installed, matched by identifier or name
+     kind 'attribute'  an extension attribute has the value asked for
+   A device record carries what the requirements need: `applications` (null when
+   Jamf Pro's installed-apps section could not be read), `profiles` and
+   `attributes` (missing when not read). A result is 'met', 'failed' or 'unknown'
+   (the inventory doesn't say). Shares are of the devices that can be judged. */
+const REQ_MATCH_WORDS = { is: 'is', contains: 'contains', any: 'has a value' };
+function reqPlatform(r) { return r && r.platform === 'mac' ? 'mac' : 'mobile'; }
+function reqDevices(r, computers, mobile) { return reqPlatform(r) === 'mac' ? (computers || []) : (mobile || []); }
+const reqApplies = appApplies;
+// "Falcon status is “Running”" · "Asset tag has a value"
+function checkWords(check) {
+  if (!check) return '';
+  return check.match === 'any' ? `${check.attribute} has a value` : `${check.attribute} ${REQ_MATCH_WORDS[check.match] || 'is'} “${check.value}”`;
+}
+// What a requirement asks for, in one line.
+function reqDescribe(r) {
+  if (r.kind === 'profile') return `Configuration profile ${r.profile} installed`;
+  if (r.kind === 'attribute') return `Extension attribute: ${checkWords(r.check)}`;
+  return `${r.bundleId} installed${r.minVersion ? `, version ${r.minVersion} or newer` : ''}${r.check ? `, and ${checkWords(r.check)}` : ''}`;
+}
+// Short words for the kind, for a column.
+function reqKindWord(r) {
+  if (r.kind === 'profile') return 'Configuration profile';
+  if (r.kind === 'attribute') return 'Extension attribute';
+  return r.check ? 'App, installed and running' : 'App installed';
+}
+// An attribute's value on a device: text ('' = none), or null when attributes weren't read.
+function reqAttribute(d, name) {
+  if (!d.attributes || typeof d.attributes !== 'object') return null;
+  const v = d.attributes[String(name || '').toLowerCase()];
+  return v === undefined || v === null ? '' : String(v);
+}
+function checkPasses(check, value) {
+  const v = String(value || '').trim().toLowerCase(), want = String(check.value || '').trim().toLowerCase();
+  if (check.match === 'any') return v !== '';
+  if (check.match === 'contains') return v.includes(want);
+  return v === want;
+}
+function checkResult(check, d, lead) {
+  const v = reqAttribute(d, check.attribute);
+  if (v === null) return { state: 'unknown', reason: 'Extension attributes were not read from Jamf Pro' };
+  if (checkPasses(check, v)) return { state: 'met', reason: `${lead}${check.attribute}: ${v}` };
+  const why = v ? `${check.attribute} is “${v}”` : `${check.attribute} has no value`;
+  return { state: 'failed', reason: `${lead}${why}`, why };
+}
+/** One requirement on one device → { state: 'met' | 'failed' | 'unknown', reason, why }.
+    reason says it for this device; why (failed only) is the same without the
+    installed version, so devices failing the same way can be grouped. */
+function reqResult(r, d) {
+  if (r.kind === 'profile') {
+    if (!Array.isArray(d.profiles)) return { state: 'unknown', reason: 'Configuration profiles were not read from Jamf Pro' };
+    const want = String(r.profile || '').toLowerCase();
+    const hit = d.profiles.find(p => String(p.identifier || '').toLowerCase() === want || String(p.name || '').toLowerCase() === want);
+    return hit ? { state: 'met', reason: 'Installed' } : { state: 'failed', reason: 'Profile not installed', why: 'Profile not installed' };
+  }
+  if (r.kind === 'attribute') return checkResult(r.check, d, '');
+  if (!Array.isArray(d.applications)) return { state: 'unknown', reason: 'Installed apps were not read from Jamf Pro' };
+  const hit = appHit(d, String(r.bundleId || '').toLowerCase());
+  if (!hit) return { state: 'failed', reason: 'Not installed', why: 'Not installed' };
+  const version = String(hit.version || hit.short_version || '');
+  if (r.minVersion) {
+    if (!version || !/\d/.test(version)) return { state: 'unknown', reason: 'Installed; the version is not reported' };
+    if (compareVersions(version, r.minVersion) < 0) return { state: 'failed', reason: `Version ${version}; needs ${r.minVersion} or newer`, why: `Older than ${r.minVersion}` };
+  }
+  const lead = `Installed${version ? ` (${version})` : ''}`;
+  if (!r.check) return { state: 'met', reason: lead };
+  const c = checkResult(r.check, d, `${lead} · `);
+  return c.state === 'failed' ? { ...c, why: `Installed, but ${c.why}` } : c;
+}
+/** One requirement across `devices` (its own platform's list): the managed devices
+    at its sites, and how each fares. */
+function reqStats(r, devices) {
+  const rows = appScope(devices || []).filter(d => reqApplies(r, d)).map(d => ({ device: d, ...reqResult(r, d) }));
+  const met = rows.filter(x => x.state === 'met').length;
+  const failed = rows.filter(x => x.state === 'failed'), unknown = rows.filter(x => x.state === 'unknown');
+  return {
+    id: r.id, name: r.name, platform: reqPlatform(r), kind: r.kind, sites: Array.isArray(r.sites) && r.sites.length ? r.sites : null,
+    describe: reqDescribe(r), kindWord: reqKindWord(r),
+    rows, applies: rows.length, met, failed, unknown, judged: met + failed.length,
+  };
+}
+/** Every requirement that applies to one device → { results: [{ req, state, reason }], state }.
+    state: 'failing' (one or more not met), 'unknown' (none failed, some can't be judged),
+    'compliant', or 'none' (no requirement applies). */
+function deviceCompliance(d, requirements) {
+  const p = isComputer(d) ? 'mac' : 'mobile';
+  const results = (requirements || []).filter(r => reqPlatform(r) === p && reqApplies(r, d)).map(r => ({ req: r, ...reqResult(r, d) }));
+  const state = !results.length ? 'none' : results.some(x => x.state === 'failed') ? 'failing' : results.some(x => x.state === 'unknown') ? 'unknown' : 'compliant';
+  return { results, state };
+}
+/** The managed devices that at least one requirement applies to, each with its
+    results. platform: 'all' (default), 'mac' or 'mobile'. */
+function complianceRows(requirements, computers, mobile, platform) {
+  const out = [];
+  const add = (list, p) => {
+    const rs = (requirements || []).filter(r => reqPlatform(r) === p);
+    if (!rs.length) return;
+    appScope(list || []).forEach(d => {
+      const c = deviceCompliance(d, rs);
+      if (c.results.length) out.push({ device: d, platform: p, results: c.results, state: c.state, failed: c.results.filter(x => x.state === 'failed') });
+    });
+  };
+  if (platform !== 'mobile') add(computers, 'mac');
+  if (platform !== 'mac') add(mobile, 'mobile');
+  return out;
+}
+/** Counts over complianceRows: devices, compliant, failing, unknown, judged (compliant + failing). */
+function complianceCounts(rows) {
+  const n = s => rows.filter(x => x.state === s).length;
+  const compliant = n('compliant'), failing = n('failing');
+  return { devices: rows.length, compliant, failing, unknown: n('unknown'), judged: compliant + failing };
+}
+
 /* ── Stale devices ─────────────────────────────────────────── */
 // When a device last talked to Jamf: a Mac's check-in, a mobile device's inventory update.
 function lastSeen(d) { return parseFleetDate(d.lastContactTime || d.lastInventory); }
@@ -1022,6 +1143,13 @@ function attentionAlerts(o) {
     list.push({ id: `app:${a.bundleId}`, n, tone: 'warn', noun, title: `${spec.name} is out of date on ${count(n, noun)}`, name: `${spec.name} out of date`, kind: `out-of-date installs of ${spec.name}`,
       note: `Tracked app · installed version is older than ${a.target}`, list: { page: 'apps', id: a.bundleId } });
   });
+  // Compliance requirements: one alert each, counting the devices that fail it.
+  (o.requirements || []).forEach(r => {
+    const mac = reqPlatform(r) === 'mac', noun = mac ? 'computer' : 'mobile device';
+    const s = reqStats(r, mac ? C : M), n = s.failed.length;
+    list.push({ id: `req:${r.id}`, n, tone: 'bad', noun, title: `${count(n, noun)} ${plural(n, 'does', 'do')} not meet “${r.name}”`, name: `${r.name} not met`, kind: `devices not meeting ${r.name}`,
+      note: `Compliance requirement · ${s.describe}`, list: { page: 'compliance', id: r.id } });
+  });
   return list;
 }
 
@@ -1230,7 +1358,8 @@ if (typeof module !== 'undefined' && module.exports) {
     setProductDb, findProduct, productCeiling, familyCeilings,
     getMacMajor, getIOSMajor, macOrd, iosOrd, normalizeVersion, compareVersions, versionStats,
     osTarget, fleetTargets, meetsMacTarget, meetsIOSTarget, canMeetTarget, macCanMeetTarget, iosCanMeetTarget, replacementList, macMajorAt, iosMajorAt, POLICY_MODES, isBehind, mobileType, osLabel, tokenState, siteKey, bySite,
-    appPlatform, appDevices, isComputer, appScope, scopeNoun, appHit, appApplies, appStats, lastSeen, daysSinceSeen, isStale, parseFleetDate, pctOf, TREND_METRICS, ableTrend, dayCounts, dayVersions, computerKind, fvState, recoveryKeyState, modelYear, ageInfo, ageBasis, ageYears, roleOf, roleStats, attentionAlerts, osUpdateProgress, daysUntil, mdmProfileExpiring, serviceExpiries, EXPIRY_SOON_DAYS, EXPIRY_URGENT_DAYS,
+    appPlatform, appDevices, isComputer, appScope, scopeNoun, appHit, appApplies, appStats,
+    reqPlatform, reqDevices, reqApplies, reqDescribe, reqKindWord, reqResult, reqStats, checkWords, deviceCompliance, complianceRows, complianceCounts, lastSeen, daysSinceSeen, isStale, parseFleetDate, pctOf, TREND_METRICS, ableTrend, dayCounts, dayVersions, computerKind, fvState, recoveryKeyState, modelYear, ageInfo, ageBasis, ageYears, roleOf, roleStats, attentionAlerts, osUpdateProgress, daysUntil, mdmProfileExpiring, serviceExpiries, EXPIRY_SOON_DAYS, EXPIRY_URGENT_DAYS,
     sipState, gatekeeperState, firewallState, xprotectBehind, LOW_DISK_GB, freeGb, lowOnSpace,
     setSecurityFeed, securityFeed, exposurePlatform, osExposure, exploitedExposed, osLineEnded, daysMissingUpdate, LINE_ENDED_DAYS,
     PATCH_SPEED_GOAL, PATCH_SPEED_DAYS, releaseDays, releasesOn, patchedFor, patchSpeed, patchSpeedMedian,

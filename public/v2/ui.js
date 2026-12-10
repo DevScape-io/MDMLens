@@ -63,6 +63,7 @@ const ICONS = {
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7 M20 4v7h-7',
   replace: 'M4 8h13 M13 4l4 4-4 4 M20 16H7 M11 12l-4 4 4 4',
   health: 'M3 12h4l3-7 4 14 3-7h4',
+  compliance: 'M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3z M8.8 12.2l2.3 2.3 4.3-4.6',
 };
 /** icon('download', 16) → an <svg aria-hidden>. Names: the keys of ICONS above. */
 export function icon(name, size = 18, strokeWidth = 1.8) {

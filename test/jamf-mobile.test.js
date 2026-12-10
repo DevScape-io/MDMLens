@@ -50,7 +50,8 @@ test('a Classic device whose detail request failed keeps its list fields', () =>
   assert.equal(d.siteId, '-1');
   assert.equal(d.username, 'list-user');
   assert.equal(d.role, '');
-  assert.deepEqual(d.applications, []);
+  // Its apps are unknown, not absent: a compliance requirement can't call them missing.
+  assert.equal(d.applications, null);
 });
 
 test('missing sections and a missing site are handled', () => {

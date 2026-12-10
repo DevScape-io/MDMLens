@@ -42,6 +42,8 @@ export const ROUTES = [
   { path: 'mobile/:id',     title: 'Mobile device',       page: () => import('./pages/mobile-device.js') },
   { path: 'apps',           title: 'Tracked apps',        page: () => import('./pages/apps.js'), refresh: true, nav: { group: 'main', icon: 'apps', tab: 'Apps' } },
   { path: 'apps/:bundleId', title: 'Tracked app',         page: () => import('./pages/apps.js'), refresh: true },
+  { path: 'compliance',     title: 'Compliance',          page: () => import('./pages/compliance.js'), refresh: true, nav: { group: 'main', icon: 'compliance', show: () => settings.requirements().length > 0 || can('configure') } },
+  { path: 'compliance/:id', title: 'Compliance requirement', page: () => import('./pages/compliance.js'), refresh: true },
   { path: 'roles',          title: 'Device roles',        page: () => import('./pages/roles.js'), refresh: true, nav: { group: 'main', icon: 'roles', label: () => settings.roleTool().name, show: () => settings.roleTool().enabled } },
   { path: 'health',         title: 'Management health',   page: () => import('./pages/health.js'), refresh: true, nav: { group: 'main', icon: 'health', label: 'Health' } },
   { path: 'replacement',    title: 'Replacement planning', page: () => import('./pages/replacement.js'), refresh: true, nav: { group: 'main', icon: 'replace', label: 'Replacement' } },

@@ -83,10 +83,11 @@ setting there.
 | **Device search** | Search the whole fleet from anywhere (the **Search** button, or press `/`) |
 | **Patching policy** | Choose what counts as up to date: newest major version, newest or the one before (N-1), or a minimum version, set separately for macOS and for iOS/iPadOS/tvOS |
 | **Tracked apps** | Follow iPhone, iPad and Mac apps and their target versions, per site |
+| **Compliance** | Required apps (installed, or installed and running), configuration profiles and extension attribute values, per site, for Macs and for iPhone and iPad, apart or together |
 | **Health** | Security updates and time to patch, OS update progress from Jamf's managed software updates, and warnings before enrollment and Volume Purchasing tokens, the built-in CA and device MDM profiles expire |
 | **Replacement planning** | Devices due for replacement from Apple release dates and OS support |
 | **Jamf Setup roles** | Optional: mobile devices by the role picked on them, read from an extension attribute |
-| **PDF reports** | Sixteen reports, each as a one-page overview or in detail |
+| **PDF reports** | Seventeen reports, each as a one-page overview or in detail |
 | **Notifications** | Scheduled report emails, plus alert notices by daily email and/or instantly to Teams or Slack, with a choice per alert of where it goes and how big a rise is news |
 | **Accounts** | Local accounts, five roles, per-site limits, two-step sign-in, a full access history |
 | **API tokens** | Read-only access for Power BI, Grafana or scripts: statistics, trends and alerts, optionally the device lists |
@@ -229,7 +230,8 @@ for no setup code. PDF reports also need Python with Playwright and Chromium
    | `Read Computers` | Computer inventory |
    | `Read Mobile Devices` | Mobile device inventory |
    | `Read Sites` | The site picker and per-site limits |
-   | `Read Mobile Device Extension Attributes` | *Optional:* lists attribute names for Jamf Setup roles |
+   | `Read Mobile Device Extension Attributes` | *Optional:* lists attribute names for Jamf Setup roles and compliance requirements |
+   | `Read Computer Extension Attributes`, `Read macOS Configuration Profiles`, `Read iOS Configuration Profiles` | *Optional:* lists names to pick from when writing compliance requirements |
    | `Read Managed Software Updates` | *Optional:* OS update progress on the Health page |
    | `Read Automated Device Enrollment` (older Jamf Pro: `Read Device Enrollment Program Instances`), `Read Volume Purchasing Locations`, `Read PKI` | *Optional:* token and certificate expiry on the Health page and in alerts |
 
@@ -303,6 +305,7 @@ Set these in the compose file's `environment:` block.
 | **Organization and reports** | Organization name, "Reported by", fiscal year start, stale-device threshold (30 days by default), automatic refresh interval (1/2/4/8/12/24 hours or off, 4 by default) | Owner |
 | **Patching policy** | Up-to-date target for macOS and for iOS/iPadOS/tvOS | Owner |
 | **Tracked apps** | Apps by name and bundle ID, iPhone and iPad or Mac, their sites and optional target versions | Owner |
+| **Compliance requirements** | What every Mac or every iPhone and iPad must have: apps, apps that are running, configuration profiles, extension attribute values; their sites | Owner |
 | **Jamf Setup roles** | Turn on, what you call the tool, the extension attribute that holds the role | Owner |
 | **Notifications** | Email, chat channel, links and time zone, alert notices and which alerts go where, scheduled reports | Owner |
 | **API tokens** | Make, list and revoke read-only tokens for other tools | Owner |
@@ -347,6 +350,7 @@ directory.
 | **Computers / Mobile devices** | Full lists with filters, sorting, column choice and CSV export of what is shown |
 | **Device pages** | One device read live from Jamf Pro: hardware, OS, management, security and user, plus installed apps on mobile devices |
 | **Tracked apps** | Devices that have each app, and how many run the target version or newer |
+| **Compliance** | The share of devices meeting every requirement (Macs, iPhone and iPad, or all), each requirement and why devices fail it, and the devices not compliant |
 | **Health** | OS updates sent, under way or failed; Jamf Pro tokens and certificates; MDM profiles about to expire |
 | **Replacement** | Devices due for replacement and why |
 | **Roles** | Mobile devices by Jamf Setup role (when turned on) |

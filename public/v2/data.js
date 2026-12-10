@@ -54,6 +54,8 @@ export async function loadStatus() {
 export const settings = {
   staleDays: () => state.status?.staleDays || 30,
   trackedApps: () => (Array.isArray(state.status?.trackedApps) ? state.status.trackedApps : []),
+  /** Compliance requirements (lib/requirements.js), limited to this account's sites. */
+  requirements: () => (Array.isArray(state.status?.requirements) ? state.status.requirements : []),
   patchPolicy: () => state.status?.patchPolicy,
   configured: () => !!state.status?.configured,
   orgName: () => state.status?.orgName || '',

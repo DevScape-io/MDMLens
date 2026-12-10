@@ -82,7 +82,7 @@ async function render(ctx) {
      n = how many devices; href = where its list is. The list itself
      comes from shared/fleet.js: the server sends notices about the same alerts. */
   function alertList() {
-    return fleet.attentionAlerts({ computers: C, mobile: M, fleetMobile: f.mobile, fleetComputers: f.computers, targets: L, staleDays: stale, trackedApps: settings.trackedApps(), services: services.checks, fmt })
+    return fleet.attentionAlerts({ computers: C, mobile: M, fleetMobile: f.mobile, fleetComputers: f.computers, targets: L, staleDays: stale, trackedApps: settings.trackedApps(), requirements: settings.requirements(), services: services.checks, fmt })
       .map(a => ({ ...a, href: a.list.id ? href(a.list.page, a.list.id) : href(a.list.page, a.list.query) }));
   }
 

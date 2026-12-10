@@ -4,10 +4,11 @@
  * MDMLens PDF reports — builds one self-contained HTML document per report
  * from the server's cached inventory. render-doc.py prints it to PDF.
  *
- * Sixteen reports, each in two depths:
+ * Seventeen reports, each in two depths:
  *   computers  Overview: macOS versions, models, management · Detailed: per-computer list
  *   mobile     Overview: iOS/iPadOS/tvOS versions, types, models · Detailed: per-device list
  *   apps       Overview: patching by app and site · Detailed: one chapter per tracked app
+ *   compliance Overview: requirements, platforms, sites · Detailed: plus every device not compliant
  *   site       Overview / Detailed: one chapter per site
  *   lifecycle  Overview: age, warranty, forecast  · Detailed: by model + replacement list
  *   filevault  Overview: encryption status        · Detailed: per device & user (admin only)
@@ -30,7 +31,7 @@ const fs = require('fs');
 const path = require('path');
 const F = require('../public/shared/fleet.js');
 
-const REPORT_TYPES = ['computers', 'mobile', 'apps', 'site', 'lifecycle', 'filevault', 'trends',
+const REPORT_TYPES = ['computers', 'mobile', 'apps', 'compliance', 'site', 'lifecycle', 'filevault', 'trends',
   'sitetrends', 'monthly', 'growth', 'adoption', 'executive', 'security', 'eligibility', 'hardware', 'assignments', 'roles'];
 const REFRESH_YEARS = 5;          // hardware refresh cycle used by the life-cycle report
 // First month of the fiscal year, 0-based. Set per report from the admin
@@ -551,6 +552,106 @@ function appsDetailed(ctx) {
           { empty: a.installed ? `Every device with ${spec.name} is on ${a.targetSet ? 'the target version or newer' : 'the latest version'}.` : `${spec.name} is not installed on any device in this selection.` })}
       </section>`);
   }).join('');
+}
+
+/* ══════════════════════════════════════════════════════════════
+   COMPLIANCE REPORT
+   Every managed device a requirement applies to must meet it. Shares are of
+   the devices that can be judged; those the inventory says nothing about are
+   counted apart. ctx.compliancePlatform: 'all', 'mac' or 'mobile'.
+══════════════════════════════════════════════════════════════ */
+const PLATFORM_WORDS = { all: 'Macs, iPhone and iPad', mac: 'Macs', mobile: 'iPhone and iPad' };
+function complianceFacts(ctx) {
+  const all = ctx.requirements || [];
+  if (!all.length) userFail('No compliance requirements are set. An admin can add them under Admin settings → Compliance requirements.');
+  const has = p => all.some(r => F.reqPlatform(r) === p);
+  // Asked for one platform that has no requirements: say so rather than print an empty report.
+  const platform = ctx.compliancePlatform === 'mac' || ctx.compliancePlatform === 'mobile' ? ctx.compliancePlatform : 'all';
+  if (platform !== 'all' && !has(platform)) userFail(`No compliance requirement applies to ${PLATFORM_WORDS[platform]}.`);
+  const reqs = all.filter(r => platform === 'all' || F.reqPlatform(r) === platform);
+  const rows = F.complianceRows(reqs, ctx.C, ctx.M, platform);
+  if (!rows.length) userFail('No managed device in this selection has a compliance requirement.');
+  const stats = reqs.map(r => F.reqStats(r, F.reqDevices(r, ctx.C, ctx.M)));
+  const counts = F.complianceCounts(rows);
+  const both = platform === 'all' && has('mac') && has('mobile');
+  const perPlatform = both ? ['mac', 'mobile'].map(p => ({ p, ...F.complianceCounts(rows.filter(x => x.platform === p)) })) : [];
+  return { platform, reqs, rows, stats, counts, both, perPlatform };
+}
+const cmpPct = c => pct(c.compliant, c.judged);
+function complianceTables(ctx, x) {
+  const row = (label, c) => [label, fmt(c.devices), fmt(c.compliant), fmt(c.failing), fmt(c.unknown), cmpPct(c)];
+  const cols = first => [{ label: first, bold: true }, { label: 'Devices', right: true }, { label: 'Compliant', right: true }, { label: 'Not compliant', right: true }, { label: "Can't judge", right: true }, { label: 'Compliant %', right: true, bold: true }];
+  const platformTable = x.both ? `<section class="block keep">${h2('By platform', 'Macs and mobile devices apart, then together')}
+    ${table(cols('Devices'), [...x.perPlatform.map(c => row(PLATFORM_WORDS[c.p], c)), row('All devices', x.counts)], { total: true })}</section>` : '';
+  const keys = ctx.site === 'all' ? ctx.siteKeys.filter(k => x.rows.some(r => F.siteKey(r.device) === k)) : [];
+  const siteRows = [...keys.map(k => row(ctx.siteName(k), F.complianceCounts(x.rows.filter(r => F.siteKey(r.device) === k)))), row(ctx.whereLabel, x.counts)];
+  const siteTable = `<section class="block keep">${h2('By site', 'Compliant: meets every requirement that applies to it')}${table(cols('Site'), siteRows, { total: true })}</section>`;
+  return platformTable + siteTable;
+}
+// The most common way a requirement fails, for one line.
+function topFailure(s) {
+  const why = new Map();
+  s.failed.forEach(x => why.set(x.why || x.reason, (why.get(x.why || x.reason) || 0) + 1));
+  const top = [...why].sort((a, b) => b[1] - a[1])[0];
+  return top ? `${top[0]} (${fmt(top[1])})` : '';
+}
+function requirementRows(ctx, x) {
+  return x.stats.map(s => {
+    const share = s.judged ? s.met / s.judged * 100 : 0;
+    return `<div class="app-row keep">
+      <span class="app-id"><b>${esc(s.name)}</b><span class="muted">${esc(PLATFORM_WORDS[s.platform])} · ${esc(s.sites ? (s.sites.length > 3 ? `${s.sites.length} sites` : s.sites.map(ctx.siteName).join(', ')) : 'All sites')}</span></span>
+      <span class="app-bar"><span class="muted">${esc(s.describe)}</span><span class="track tall"><span style="width:${share.toFixed(1)}%;background:${s.failed.length ? K.danger : K.ok}"></span></span>
+        <span class="muted">${s.judged ? `${fmt(s.met)} of ${fmt(s.judged)} met · ${fmt(s.failed.length)} not met${s.unknown.length ? ` · ${fmt(s.unknown.length)} can't be judged` : ''}${s.failed.length ? ` · most often: ${esc(topFailure(s))}` : ''}` : 'No managed device in this selection to judge'}</span></span>
+      <span class="app-pct">${pct(s.met, s.judged)}</span>
+    </div>`;
+  }).join('');
+}
+function compliancePoints(x) {
+  const worst = x.stats.filter(s => s.judged).sort((a, b) => a.met / a.judged - b.met / b.judged)[0];
+  const unknown = x.counts.unknown;
+  return keyPoints([
+    x.counts.failing ? `${fmt(x.counts.failing)} of ${fmt(x.counts.judged)} ${plural(x.counts.judged, 'device')} (${pct(x.counts.failing, x.counts.judged)}) ${x.counts.failing === 1 ? 'misses' : 'miss'} at least one requirement.` : 'Every device that could be judged meets all of its requirements.',
+    x.both ? x.perPlatform.map(c => `${PLATFORM_WORDS[c.p]}: ${cmpPct(c)} compliant`).join('; ') + '.' : null,
+    worst && worst.failed.length ? `${worst.name} is met least often: ${pct(worst.met, worst.judged)} of ${fmt(worst.judged)} ${plural(worst.judged, 'device')}; most often because: ${topFailure(worst)}.` : null,
+    unknown ? `${fmt(unknown)} ${plural(unknown, 'device')} could not be judged, because Jamf Pro's inventory did not include what a requirement checks. Check the API role's privileges.` : null,
+  ]);
+}
+function complianceOverview(ctx) {
+  const x = complianceFacts(ctx);
+  return chapter(`
+    ${header(ctx, 'Compliance report · Overview', 'Compliance', `${esc(ctx.orgName)} · ${esc(ctx.whereLabel)} · ${esc(PLATFORM_WORDS[x.platform])}`)}
+    ${kpis([
+      { label: 'Compliant', value: cmpPct(x.counts), sub: `${fmt(x.counts.compliant)} of ${fmt(x.counts.judged)} managed ${plural(x.counts.judged, 'device')}` },
+      { label: 'Not compliant', value: fmt(x.counts.failing), sub: x.counts.failing ? 'Missing one or more requirements' : 'None' },
+      { label: "Can't be judged", value: fmt(x.counts.unknown), sub: x.counts.unknown ? 'The inventory does not say' : 'Every device was checked' },
+      { label: 'Requirements', value: fmt(x.reqs.length), sub: PLATFORM_WORDS[x.platform] },
+    ])}
+    <section class="block">${h2('Requirements', 'Share of the devices each applies to that meet it', { rule: true })}${requirementRows(ctx, x)}</section>
+    ${complianceTables(ctx, x)}
+    ${compliancePoints(x)}`);
+}
+function complianceDetailed(ctx) {
+  const x = complianceFacts(ctx);
+  const failing = x.rows.filter(r => r.state === 'failing')
+    .sort((a, b) => ctx.siteName(F.siteKey(a.device)).localeCompare(ctx.siteName(F.siteKey(b.device))) || byName(a.device, b.device));
+  const reqTable = table([{ label: 'Requirement', bold: true }, { label: 'What is checked' }, { label: 'On', nw: true }, { label: 'Met', right: true }, { label: 'Not met', right: true }, { label: "Can't judge", right: true }, { label: '%', right: true, bold: true }],
+    x.stats.map(s => [s.name, s.describe, PLATFORM_WORDS[s.platform], fmt(s.met), fmt(s.failed.length), fmt(s.unknown.length), pct(s.met, s.judged)]));
+  return chapter(`
+    ${header(ctx, 'Compliance report · Detailed', 'Compliance', `${esc(ctx.orgName)} · ${esc(ctx.whereLabel)} · ${esc(PLATFORM_WORDS[x.platform])}`)}
+    ${kpis([
+      { label: 'Compliant', value: cmpPct(x.counts), sub: `${fmt(x.counts.compliant)} of ${fmt(x.counts.judged)}` },
+      { label: 'Not compliant', value: fmt(x.counts.failing) },
+      { label: "Can't be judged", value: fmt(x.counts.unknown) },
+      { label: 'Requirements', value: fmt(x.reqs.length) },
+    ], { compact: true })}
+    <section class="block">${h2('1. Requirements')}${reqTable}</section>
+    ${complianceTables(ctx, x).replace('<h2>By platform', '<h2>2. By platform').replace('<h2>By site', `<h2>${x.both ? 3 : 2}. By site`)}`)
+  + chapter(`
+    ${header(ctx, 'Compliance report · Detailed', 'Devices not compliant', `${esc(ctx.orgName)} · ${esc(ctx.whereLabel)} · ${fmt(failing.length)} ${plural(failing.length, 'device')} · by site, then name`)}
+    <section class="block">${table([{ label: 'Device', bold: true }, { label: 'Serial', mono: true }, { label: 'Not met, and why' }, { label: 'Model' }, { label: 'Site' }, { label: 'Last seen', nw: true }],
+      failing.map(r => [r.device.name || '(unnamed)', r.device.serialNumber || '—', { html: r.failed.map(f => `<b>${esc(f.req.name)}</b>: ${esc(f.reason)}`).join('<br>') },
+        r.device.model || r.device.hardwareModel || '—', ctx.siteName(F.siteKey(r.device)), ctx.dateOnly(F.lastSeen(r.device)) || '—']),
+      { empty: 'Every device that could be judged meets all of its requirements.' })}</section>`);
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -1990,6 +2091,7 @@ const BUILDERS = {
   computers: { overview: c => platformOverview(c, true), detailed: c => platformDetailed(c, true), slug: 'Computer-Report', source: 'Jamf Pro computer inventory', fit: [-0.1, 25.5] },
   mobile:    { overview: c => platformOverview(c, false), detailed: c => platformDetailed(c, false), slug: 'Mobile-Device-Report', source: 'Jamf Pro mobile device inventory', fit: [0.3, 32.0] },
   apps:      { overview: appsOverview, detailed: appsDetailed, slug: 'Tracked-Apps-Report', source: 'Jamf Pro inventory · Apps matched by bundle ID', fit: [-0.4, 19.0] },
+  compliance: { overview: complianceOverview, detailed: complianceDetailed, slug: 'Compliance-Report', source: 'Jamf Pro inventory (apps, configuration profiles, extension attributes)', fit: [0.2, 16.0] },
   site:      { overview: c => siteChapters(c, siteOverview), detailed: c => siteChapters(c, siteDetailed), slug: 'Site-Report', source: 'Jamf Pro inventory', fit: [0.1, 26.5] },
   lifecycle: { overview: lifecycleOverview, detailed: lifecycleDetailed, slug: 'Device-Life-Cycle-Report', source: 'Jamf Pro inventory (purchasing)', fit: [1.1, 25.5] },
   filevault: { overview: fileVaultOverview, detailed: fileVaultDetailed, slug: 'FileVault-Report', source: 'Jamf Pro inventory (disk encryption)', fit: [-0.2, 23.0] },

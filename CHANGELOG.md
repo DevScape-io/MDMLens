@@ -3,6 +3,31 @@
 All notable changes to MDMLens are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- **Compliance requirements**: what every managed Mac, or every managed iPhone
+  and iPad, at chosen sites must have. A requirement is an app that is
+  installed (optionally at a minimum version), an app that is installed and
+  running (checked by an extension attribute, such as the one CrowdStrike
+  offers for the Falcon sensor), a configuration profile, or an extension
+  attribute value. Set them under **Admin settings → Compliance requirements**.
+- **Compliance page**: the share of devices meeting every requirement, for Macs,
+  iPhone and iPad, or both together; each requirement with why devices fail it;
+  compliance by site; the devices not compliant, with CSV export. Each device
+  page shows the requirements that apply to it.
+- **Compliance report** (PDF), for Macs, iPhone and iPad, or both together with
+  the two also shown apart. It can be scheduled like the other reports.
+- Each requirement is a **Needs attention** alert, so notices and API tokens
+  carry it too.
+
+### Changed
+- A computer refresh asks Jamf Pro for configuration profiles and extension
+  attributes only when a requirement checks them, and for installed apps when a
+  Mac app is tracked or required. A mobile refresh asks for profiles the same way.
+- A device whose apps, profiles or extension attributes could not be read is
+  counted as "can't be judged", never as missing what a requirement asks for.
+
 ## 1.0.0 — 2026-12-08
 
 First public release.

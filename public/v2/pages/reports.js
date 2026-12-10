@@ -25,6 +25,9 @@ const REPORT_TYPES = [
   { id: 'apps', group: 'fleet', title: 'Tracked app report', desc: 'How well patched your in-house apps are',
     overview: { title: 'In-house app patching', parts: ['Headline patching numbers', 'Share on the latest version, by app', 'Patching by site', 'Key points'] },
     detailed: { title: 'One chapter per app', parts: ['Installed versions', 'Patching by site', 'Every device on an older version'] } },
+  { id: 'compliance', group: 'health', first: true, title: 'Compliance report', desc: 'Required apps, profiles and settings: which devices meet them and which do not', platforms: true,
+    overview: { title: 'Compliance at a glance', parts: ['Share of devices meeting every requirement', 'Each requirement: met, not met and why', 'Compliance by site', 'Key points'] },
+    detailed: { title: 'Every device that is not compliant', parts: ['Every requirement: met, not met and why', 'Compliance by platform and by site', 'Every device not compliant, with what it misses and why'] } },
   { id: 'site', group: 'fleet', title: 'Site report', desc: 'One Jamf site: device mix, OS currency and health',
     overview: { title: 'Site at a glance', parts: ['Headline numbers', 'Device mix', 'macOS and iOS / iPadOS currency', 'Health compared with the whole organization'] },
     detailed: { title: 'Site compliance', parts: ['Compliance summary', 'Computers and mobile devices by model', 'Every device needing attention, with the reason'] } },
@@ -176,6 +179,7 @@ async function render(ctx) {
   const payload = () => {
     const p = { type: R.type, variant: R.variant === 'detailed' ? 'detailed' : 'overview', site: R.site };
     if (R.type === 'apps') p.appBundleIds = apps.filter(a => !R.skip.has(a.bundleId)).map(a => a.bundleId);
+    if (defOf(R.type).platforms) p.platform = R.platform || 'all';
     if (defOf(R.type).period) p.days = R.days;
     return p;
   };
@@ -294,6 +298,19 @@ async function render(ctx) {
         ? ['No apps are tracked yet — add them under ', h('a', { class: 'link', href: '#/settings' }, 'Admin settings'), '.']
         : 'No apps are tracked yet. An administrator can add them in Admin settings.'));
 
+    const reqs = settings.requirements();
+    const reqBoth = reqs.some(r => r.platform === 'mac') && reqs.some(r => r.platform !== 'mac');
+    const platformPick = !def.platforms ? null : (reqs.length
+      ? (reqBoth ? h('div', null,
+        h('div', { class: 'field-label', id: 'reports-l-platform' }, 'Devices'),
+        pills('reports-l-platform', [['pl-all', 'Macs, iPhone and iPad', (R.platform || 'all') === 'all', { platform: 'all' }], ['pl-mac', 'Macs', R.platform === 'mac', { platform: 'mac' }],
+          ['pl-mobile', 'iPhone and iPad', R.platform === 'mobile', { platform: 'mobile' }]]),
+        h('div', { class: 'field-help' }, (R.platform || 'all') === 'all' ? 'Both together, with Macs and mobile devices also shown apart.' : 'Only these devices and their requirements.'))
+        : null)
+      : h('div', { class: 'sub' }, mayConfigure
+        ? ['No compliance requirements yet — add them under ', h('a', { class: 'link', href: '#/settings' }, 'Admin settings'), '.']
+        : 'No compliance requirements yet. An administrator can add them in Admin settings.'));
+
     const period = !def.period ? null : h('div', null,
       h('div', { class: 'field-label', id: 'reports-l-period' }, 'Period'),
       pills('reports-l-period', TREND_PERIODS.map(([n, label]) => [`p-${n}`, label, R.days === n, { days: n }])),
@@ -324,7 +341,7 @@ async function render(ctx) {
     const st = R.status;
     const statusEl = h('div', { id: 'reports-status', role: 'status', 'aria-live': 'polite', class: st ? (st.ok ? 'reports-done' : 'alert') : null, hidden: !st }, st ? st.text : '');
 
-    const options = [depth, appPick, period, sitePick, hints, whyEl, restricted, goBtn, statusEl];
+    const options = [depth, appPick, platformPick, period, sitePick, hints, whyEl, restricted, goBtn, statusEl];
 
     pagesEl = h('div', { class: 'p-pages', id: 'reports-pages', hidden: true });
     const paper = h('div', { class: ['paper reports-paper', phone && 'touch'] },

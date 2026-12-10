@@ -194,6 +194,39 @@ Also under **Admin settings**. These save automatically as you change them:
   app, how many run its target version or newer. The target is the newest
   version installed in the fleet unless you set one on the app's row.
 
+### Compliance requirements (optional)
+
+Under **Admin settings → Compliance requirements**, list what every managed
+device must have. Choose **Add requirement**, then:
+
+- **Applies to**: Macs, or iPhone and iPad. Make one requirement per platform
+  when both need the same thing.
+- **Requirement**:
+  - **App is installed**: by bundle ID, with an optional minimum version.
+    Use this for an app that only has to be present, such as Splashtop
+    Streamer.
+  - **App is installed and running**: Jamf Pro's inventory says whether an app
+    is installed, not whether it runs, so name a computer extension attribute
+    that reports it and the value it shows when running. CrowdStrike, for one,
+    offers an extension attribute that reports the Falcon sensor's state.
+  - **Configuration profile is installed**: by the profile's identifier or
+    its name, as installed on the device.
+  - **Extension attribute has a value**: an attribute that *is*, *contains*
+    or simply *has* a value.
+- **Required at**: all sites, or the ones you tick.
+
+A device is **compliant** when it meets every requirement that applies to it.
+Only managed devices are checked. A device whose inventory doesn't include
+what a requirement checks (for example when Jamf Pro refused a section) is
+shown as **can't be judged** and left out of the shares, never counted as
+missing it. Each requirement is also a *Needs attention* alert.
+
+Adding a requirement that checks something new (an app, a profile or an
+attribute no other requirement checks) reloads that platform's inventory: a
+computer refresh then also asks Jamf Pro for installed apps, configuration
+profiles or extension attributes, which makes it larger. Renaming one or
+changing its sites does not.
+
 ### Jamf Setup roles (optional)
 
 For Jamf Setup, or an in-house tool that works the same way, where someone
@@ -215,11 +248,12 @@ attribute re-reads every mobile device from Jamf Pro.
 
 ### Reports
 
-The Reports page offers sixteen PDF reports (seventeen with Jamf Setup roles
+The Reports page offers seventeen PDF reports (eighteen with Jamf Setup roles
 turned on) in four groups, each as a one-page
 Overview or a Detailed version: **Fleet** (executive summary, computers, mobile
 devices, tracked apps, sites, hardware inventory), **Security & life cycle**
-(security posture, device life cycle, FileVault, OS upgrade eligibility),
+(compliance, security posture, device life cycle, FileVault, OS upgrade
+eligibility),
 **People** (device assignments: people with more than one device) and **Over
 time** (below). The device assignments report prints names and usernames; the
 detailed FileVault report also prints email addresses and is limited to
@@ -343,11 +377,12 @@ Everyone signs in first (see "Accounts and sign-in").
 | **Overview** | Device counts, share on the target OS (overall, and among hardware that can run it), items needing attention, a comparison by site, trends over 30 days to a year, and the OS versions in use |
 | **Computers** / **Mobile devices** | Every device with search, filters, sortable columns and CSV export; each device has its own page |
 | **Tracked apps** | How many devices have each of your chosen apps and how many are on the target version |
+| **Compliance** | Devices meeting every compliance requirement, for Macs, iPhone and iPad, or both; each requirement and why devices fail it |
 | **Health** | Security updates and time to patch, OS update progress, Jamf Pro tokens and certificates, device MDM profiles (see "The Health page") |
 | **Replacement** | Devices due for replacement from Apple release dates and OS support, and why |
 | **Roles** | Mobile devices by the role they were given (when the roles feature is on) |
 | **Reports** | PDF reports on the fleet, its health and its change over time, each as an overview or in detail |
-| **Admin settings** | Jamf connection, organization and patching policy, tracked apps, notifications, API tokens, share links, user accounts and access history (by role) |
+| **Admin settings** | Jamf connection, organization and patching policy, tracked apps, compliance requirements, notifications, API tokens, share links, user accounts and access history (by role) |
 | **Profile** | Your password, two-step sign-in and your own access history |
 
 The **Site** picker limits every page to one Jamf site. **Refresh** fetches the
