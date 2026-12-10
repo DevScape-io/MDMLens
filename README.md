@@ -350,12 +350,16 @@ directory.
 
 ## Using MDMLens
 
+The navigation has four sections, then Settings: **Home**, **Devices**,
+**Insights** and **Reports**.
+
 | Page | What it shows |
 |---|---|
-| **Dashboard** | Stats tiles chosen by an owner or administrator (one shared layout). The only page an executive sees |
-| **Overview** | Counts, patching against your target, *Needs attention*, by-site comparison, trends, OS versions |
-| **Computers / Mobile devices** | Full lists with filters, sorting, column choice and CSV export of what is shown |
+| **Home** | Counts, patching against your target, *Needs attention*, by-site comparison, trends, OS versions. Its **Dashboard** button opens the stats dashboard |
+| **Dashboard** | Stats tiles chosen by an owner or administrator (one shared layout). The only page an executive sees, and their home page |
+| **Devices** | Computers and mobile devices, with a switch between the two. A line of headline figures (select one to filter the list), then the list with filters, sorting, column choice and CSV export of what is shown. **Show charts** opens OS versions, models and the rest |
 | **Device pages** | One device read live from Jamf Pro: hardware, OS, management, security and user, plus installed apps on mobile devices |
+| **Insights** | One card for each of the pages below, with its headline figure. The sidebar lists them under Insights |
 | **Tracked apps** | Devices that have each app, and how many run the target version or newer |
 | **Compliance** | The share of devices meeting every requirement (Macs, iPhone and iPad, or all), each requirement and why devices fail it, and the devices not compliant |
 | **Health** | OS updates sent, under way or failed; Jamf Pro tokens and certificates; MDM profiles about to expire |
@@ -366,8 +370,10 @@ directory.
 | **Profile** | Your password, two-step sign-in, your own access history |
 
 - **Site picker:** limits every page to one Jamf site.
-- **Refresh:** fetches the inventory from Jamf Pro now. Otherwise the cached
-  copy is shown, refreshed automatically on the interval you set.
+- **Refresh:** fetches the inventory from Jamf Pro now (in the sidebar's
+  footer, beside the time of the data; under the page heading on a tablet or
+  phone). Otherwise the cached copy is shown, refreshed automatically on the
+  interval you set.
 - **Needs attention:** alerts such as devices behind on patches, without
   FileVault or not seen recently. An owner or administrator can acknowledge,
   dismiss or turn one off for everyone. A mark lapses when the count rises.

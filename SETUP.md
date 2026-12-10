@@ -373,11 +373,16 @@ What this means for running the server:
 
 Everyone signs in first (see "Accounts and sign-in").
 
+The navigation has four sections, then Settings: **Home**, **Devices**,
+**Insights** (Tracked apps, Compliance, Roles, Health and Replacement) and
+**Reports**.
+
 | Page | What it shows |
 |---|---|
+| **Home** | Device counts, share on the target OS (overall, and among hardware that can run it), items needing attention, a comparison by site, trends over 30 days to a year, and the OS versions in use; the **Dashboard** button opens the stats dashboard |
 | **Dashboard** | Stats tiles chosen by an owner or administrator (see "The stats dashboard and share links"); the only page an executive has |
-| **Overview** | Device counts, share on the target OS (overall, and among hardware that can run it), items needing attention, a comparison by site, trends over 30 days to a year, and the OS versions in use |
-| **Computers** / **Mobile devices** | Every device with search, filters, sortable columns and CSV export; each device has its own page |
+| **Devices** | Computers and mobile devices, with a switch between them: headline figures that filter the list, every device with search, filters, sortable columns and CSV export, and the charts behind **Show charts**; each device has its own page |
+| **Insights** | A card for each Insights page with its headline figure |
 | **Tracked apps** | How many devices have each of your chosen apps and how many are on the target version |
 | **Compliance** | Devices meeting every compliance requirement, for Macs, iPhone and iPad, or both; each requirement and why devices fail it |
 | **Health** | Security updates and time to patch, OS update progress, Jamf Pro tokens and certificates, device MDM profiles (see "The Health page") |

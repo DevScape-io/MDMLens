@@ -3,7 +3,7 @@
 All notable changes to MDMLens are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 1.1.0 — 2026-12-10
 
 ### Added
 - **Compliance requirements**: what every managed Mac, or every managed iPhone
@@ -22,6 +22,22 @@ All notable changes to MDMLens are listed here. Versions follow
   carry it too.
 
 ### Changed
+- **Navigation in four sections**: Home, Devices, Insights and Reports, then
+  Settings. Home is the Overview; its **Dashboard** button opens the stats
+  dashboard, which is no longer a separate entry (executives still start on it).
+- **Devices**: Computers and Mobile devices are one section with a switch
+  between them; the Devices link opens the one used last. The list now comes
+  first: a single line of headline figures replaces the cards (select one to
+  filter the list), and OS versions, models, Bootstrap token, device types,
+  roles and tracked apps sit behind **Show charts**, which the browser
+  remembers.
+- **Insights** groups Tracked apps, Compliance, Roles, Health and Replacement.
+  The sidebar lists them under Insights; on a tablet or phone the Insights page
+  shows a card for each with its headline figure. The phone tab bar is Home,
+  Devices, Insights, Reports and Settings.
+- **Refresh** and the time of the data are in the sidebar's footer on a desktop
+  instead of every page heading. Breadcrumbs no longer start at the Overview:
+  a device page starts at its list, an Insights page at Insights.
 - **Settings** (was Admin settings) has a sidebar of sections in five groups,
   a **Find a setting** box and one page per section, each at its own address
   (`#/settings/apps`), so other pages link straight to the section they mean.
