@@ -1,6 +1,7 @@
-/* Mobile devices: device types, OS versions, models, roles by site (when the
-   roles feature is on), tracked apps, and the list of every mobile device at
-   the picked site.
+/* Mobile devices (one half of the Devices section): a line of headline figures,
+   the list of every mobile device at the picked site, and behind "Show charts"
+   device types, OS versions, models, roles by site (when the roles feature is
+   on) and tracked apps.
 
    Every number comes from shared/fleet.js. Addresses: #/mobile?filter=unmanaged | behind | stale | mdm-expiring
    | exploited | os-ended | low-disk,
@@ -11,7 +12,7 @@ import { can, setSite } from '../state.js';
 import { loadFleet, settings, scope } from '../data.js';
 import { fmt, pct, count, fmtDay, fmtDate } from '../format.js';
 import { href } from '../pages.js';
-import { ensureStyle, statCard, versionsCard, modelsCard, deviceList, seenText, arriveWith, forgetQuery, securityColumns, freeColumn } from './lists-common.js';
+import { ensureStyle, statCard, versionsCard, modelsCard, deviceList, seenText, arriveWith, forgetQuery, securityColumns, freeColumn, typeSwitch, summaryStrip, chartsToggle } from './lists-common.js';
 
 const NO_ROLE = 'No role set';
 const ROLE_COLS = 8;          // roles with their own column; smaller ones fold into "Other roles"
@@ -58,7 +59,7 @@ async function render(ctx) {
 
   const banner = f.errors.mobile ? errorState({ message: f.errors.mobile }, { what: "Couldn't load mobile devices", retry: () => ctx.rerender() }) : null;
   if (!M.length) {
-    return h('div', { class: 'stack' }, banner, f.errors.mobile ? null : emptyState(site === 'all'
+    return h('div', { class: 'stack' }, h('div', { class: 'lists-head' }, typeSwitch('mobile', { computers: scope.computers(f.computers).length, mobile: 0 })), banner, f.errors.mobile ? null : emptyState(site === 'all'
       ? { title: 'No mobile devices yet', text: 'Jamf Pro has no mobile devices in its inventory, or none that your account may see.' }
       : { title: 'No mobile devices at this site', text: `${siteName(site)} has no mobile devices in Jamf Pro. Pick another site to see more.` }));
   }
@@ -218,8 +219,19 @@ async function render(ctx) {
   if (arrived && ui.drawn) setTimeout(() => { if (ctx.alive()) list.reveal(); }, 0);
   ui.drawn = true;
 
-  return h('div', { class: 'stack mobile-devices' },
-    banner, types,
+  /* ── Headline figures: one line, each that has a list filter applies it ── */
+  const onTarget = M.filter(d => fleet.meetsIOSTarget(d, L)).length;
+  const charts = chartsToggle([types,
     desktop ? h('div', { class: 'grid-2' }, versions, models) : [versions, models],     // one under the other on a tablet and a phone, as drawn
-    rolesCard(), appsSection(), list.node);
+    rolesCard(), appsSection()]);
+  const strip = summaryStrip('Mobile devices at a glance', [
+    { value: fmt(managed), label: `of ${fmt(M.length)} managed`, filter: unmanaged ? 'unmanaged' : null, title: unmanaged ? `Show the ${count(unmanaged, 'unmanaged device')}` : null },
+    { value: pct(onTarget, M.length), label: L.ios.target.isDefault ? (L.ios.latestMajor ? `on version ${L.ios.latestMajor}` : 'on the latest version') : 'meeting the OS target' },
+    behind ? { value: fmt(behind), label: '2+ major versions behind', tone: 'warn', filter: 'behind' } : null,
+    staleN ? { value: fmt(staleN), label: `not seen ${stale}+ days`, tone: 'warn', filter: 'stale' } : null,
+  ], { onFilter: id => { forgetQuery(ctx); list.setFilter(id); }, charts: charts.button });
+
+  return h('div', { class: 'stack mobile-devices' },
+    h('div', { class: 'lists-head' }, typeSwitch('mobile', { computers: scope.computers(f.computers).length, mobile: M.length })),
+    banner, strip, charts.panel, list.node);
 }

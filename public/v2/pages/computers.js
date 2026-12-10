@@ -1,5 +1,6 @@
-/* Computers: headline numbers, macOS versions, models, Bootstrap token, and the
-   list of every computer at the picked site.
+/* Computers (one half of the Devices section): a line of headline figures, the
+   list of every computer at the picked site, and behind "Show charts" the macOS
+   versions, models and Bootstrap token.
 
    Every number comes from shared/fleet.js. Addresses: #/computers?filter=unmanaged | token | stale | behind | mdm-expiring | exploited | os-ended
    | sip-off | firewall-off | gatekeeper-off | low-disk */
@@ -9,7 +10,7 @@ import { can } from '../state.js';
 import { loadFleet, settings, scope } from '../data.js';
 import { fmt, pct, plural, count, fmtDay, fmtDate } from '../format.js';
 import { href } from '../pages.js';
-import { ensureStyle, statCard, versionsCard, modelsCard, deviceList, seenText, arriveWith, forgetQuery, securityColumns, freeColumn } from './lists-common.js';
+import { ensureStyle, versionsCard, modelsCard, deviceList, seenText, arriveWith, forgetQuery, securityColumns, freeColumn, typeSwitch, summaryStrip, chartsToggle } from './lists-common.js';
 
 export default { render };
 
@@ -53,20 +54,10 @@ async function render(ctx) {
 
   const banner = f.errors.computers ? errorState({ message: f.errors.computers }, { what: "Couldn't load computers", retry: () => ctx.rerender() }) : null;
   if (!C.length) {
-    return h('div', { class: 'stack' }, banner, f.errors.computers ? null : emptyState(ctx.site === 'all'
+    return h('div', { class: 'stack' }, h('div', { class: 'lists-head' }, typeSwitch('computers', { computers: 0, mobile: scope.mobile(f.mobile).length })), banner, f.errors.computers ? null : emptyState(ctx.site === 'all'
       ? { title: 'No computers yet', text: 'Jamf Pro has no computers in its inventory, or none that your account may see.' }
       : { title: 'No computers at this site', text: `${siteName(ctx.site)} has no computers in Jamf Pro. Pick another site to see more.` }));
   }
-
-  /* ── Headline cards ── */
-  const cards = h('section', { class: 'grid-cards', 'aria-label': 'Computers at a glance' },
-    statCard(ctx, 'Computers', fmt(C.length), phone ? `${fmt(managed.length)} managed` : `${fmt(managed.length)} managed · ${fmt(unmanaged)} unmanaged`),
-    statCard(ctx, L.mac.target.isDefault ? 'On latest major' : 'Meeting patch target', pct(onTarget, C.length),
-      phone ? `${fmt(onTarget)} of ${fmt(C.length)}` : `${fmt(onTarget)} of ${fmt(C.length)} on ${L.mac.target.label}`),
-    statCard(ctx, 'Bootstrap token escrowed', pct(escrowed, managed.length, 1),
-      desktop ? `${fmt(escrowed)} of ${fmt(managed.length)} managed ${plural(managed.length, 'computer')}` : `${fmt(escrowed)} of ${fmt(managed.length)} managed`),
-    statCard(ctx, phone ? `Not seen ${stale}+ days` : `Not seen for ${stale}+ days`, fmt(staleN),
-      staleN ? (phone ? 'No check-in' : 'No check-in with Jamf Pro') : (phone ? 'All checked in' : 'Every computer has checked in'), staleN ? 'warn' : ''));
 
   /* ── The list ── */
   const token = c => fleet.tokenState(c);
@@ -198,8 +189,17 @@ async function render(ctx) {
     sub: L.mac.target.isDefault ? (L.mac.latestMajor ? `Latest major is ${L.mac.latestMajor}` : '') : `Target: ${L.mac.target.label}` });
   const models = modelsCard(ctx, { id: 'c-mod', list: C, kind: 'computer', latestMajor: L.mac.latestMajor });
 
+  /* ── Headline figures: one line, each that has a list filter applies it ── */
+  const charts = chartsToggle(ctx.bp === 'tablet' ? [h('div', { class: 'lists-grid3' }, versions, models), tokenCard] : h('div', { class: 'lists-grid3' }, versions, models, tokenCard));
+  const strip = summaryStrip('Computers at a glance', [
+    { value: fmt(managed.length), label: `of ${fmt(C.length)} managed`, filter: unmanaged ? 'unmanaged' : null, title: unmanaged ? `Show the ${count(unmanaged, 'unmanaged computer')}` : null },
+    { value: pct(onTarget, C.length), label: L.mac.target.isDefault ? `on ${L.mac.target.label}` : 'meeting the macOS target', filter: behind ? 'behind' : null, title: behind ? `Show the ${fmt(behind)} below the target` : null },
+    notEscrowed ? { value: fmt(notEscrowed), label: 'no Bootstrap token', tone: 'bad', filter: 'token' } : null,
+    staleN ? { value: fmt(staleN), label: `not seen ${stale}+ days`, tone: 'warn', filter: 'stale' } : null,
+  ], { onFilter: id => { forgetQuery(ctx); list.setFilter(id); }, charts: charts.button });
+
   return h('div', { class: 'stack computers' },
-    banner, cards,
-    ctx.bp === 'tablet' ? [h('div', { class: 'lists-grid3' }, versions, models), tokenCard] : h('div', { class: 'lists-grid3' }, versions, models, tokenCard),
+    h('div', { class: 'lists-head' }, typeSwitch('computers', { computers: C.length, mobile: scope.mobile(f.mobile).length })),
+    banner, strip, charts.panel,
     list.node);
 }

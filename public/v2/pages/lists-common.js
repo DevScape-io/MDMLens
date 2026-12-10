@@ -7,12 +7,33 @@
 import { h, icon, setChildren, popover, anchor, modal, downloadCsv } from '../ui.js';
 import { fleet } from '../fleet.js';
 import { fmt, pct, plural, relTime } from '../format.js';
+import { rememberDevices } from '../pages.js';
 
 export const PER_PAGE = 25;
 const NUMBER_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 
 /* ── Styles the theme has no class for (tokens only) ─────────────── */
 const CSS = `
+.mdm .lists-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.mdm .lists-switch { display: inline-flex; gap: 2px; padding: 3px; border: var(--bw) solid var(--border); border-radius: 10px; background: var(--surface); }
+.mdm .lists-switch a { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border-radius: 7px; color: var(--text-2); font-weight: 500; text-decoration: none; white-space: nowrap; }
+.mdm .lists-switch a:hover { color: var(--text); background: var(--surface-2); }
+.mdm .lists-switch a[aria-current="page"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+@media (max-width: 399.98px) { .mdm .lists-switch-long { display: none; } .mdm .lists-switch a { padding: 0 10px; } }
+.mdm .lists-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 12px; }
+.mdm .lists-fig { display: inline-flex; align-items: baseline; gap: 6px; min-height: 36px; padding: 4px 10px; border: 0; border-radius: 8px; background: none; font: inherit; color: var(--text-2); text-align: left; }
+.mdm .lists-fig b { font-size: 18px; font-weight: 600; color: var(--text); }
+.mdm .lists-fig b.t-warn { color: var(--warn); }
+.mdm .lists-fig b.t-bad { color: var(--bad); }
+.mdm button.lists-fig { cursor: pointer; }
+.mdm button.lists-fig:hover { background: var(--surface-2); color: var(--text); }
+.mdm .lists-charts-btn { margin-left: auto; }
+.mdm .lists-charts[hidden] { display: none; }
+@media (max-width: 599.98px) {
+  .mdm .lists-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px; }
+  .mdm .lists-fig { flex-direction: column; align-items: flex-start; gap: 0; padding: 6px 8px; font-size: 13px; }
+  .mdm .lists-charts-btn { grid-column: 1 / -1; margin-left: 0; min-height: 44px; }
+}
 .mdm .lists-grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; }
 .mdm .lists-grid3 > * { min-width: 0; }
 .mdm .lists-types { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
@@ -178,6 +199,46 @@ export function statCard(ctx, label, value, foot, tone) {
   return h('div', { class: 'card stat-card' },
     h('span', { class: 'label' }, label), h('span', { class: ['num', tone && `t-${tone}`] }, value),
     h('span', { class: ctx.bp === 'phone' ? 'label' : 'sub' }, foot));
+}
+
+/* ── The Devices page: one section, two lists ─────────────────────────
+   Computers and Mobile devices are one Devices section with a switch between
+   them. The last one opened is where the Devices link goes next time
+   (devicesHome in pages.js). */
+/** The Computers | Mobile devices switch, with each list's count at the picked site. */
+export function typeSwitch(current, { computers, mobile }) {
+  rememberDevices(current);
+  const link = (id, label, n) => h('a', { href: `#/${id}`, 'aria-current': id === current ? 'page' : null },
+    label, h('span', { class: id === current ? null : 'label' }, fmt(n)));
+  return h('nav', { class: 'lists-switch', 'aria-label': 'Device type' },
+    link('computers', 'Computers', computers), link('mobile', ['Mobile', h('span', { class: 'lists-switch-long' }, ' devices')], mobile));
+}
+/** One line of headline figures in place of a row of cards. items: [{ value, label, tone?, filter?, title? }];
+    an item with a filter is a button that applies it to the list below. */
+export function summaryStrip(label, items, { onFilter, charts } = {}) {
+  return h('section', { class: 'card lists-summary', 'aria-label': label },
+    items.filter(Boolean).map(it => h(it.filter && onFilter ? 'button' : 'span', {
+      type: it.filter && onFilter ? 'button' : null, class: 'lists-fig', title: it.title || null,
+      onclick: it.filter && onFilter ? () => onFilter(it.filter) : null, dataset: it.filter ? { filter: it.filter } : null },
+    h('b', { class: it.tone ? `t-${it.tone}` : null }, it.value), it.label)),
+    charts || null);
+}
+/** The charts behind a "Show charts" button, closed until opened; the choice is remembered in this browser.
+    Returns { button, panel }. */
+export function chartsToggle(nodes) {
+  const KEY = 'mdmlens.charts';
+  let open = false;
+  try { open = localStorage.getItem(KEY) === 'open'; } catch { /* private mode */ }
+  const panel = h('div', { class: 'stack lists-charts', id: 'lists-charts', hidden: !open || null }, nodes);
+  const button = h('button', { type: 'button', class: 'btn lists-charts-btn', 'aria-expanded': String(open), 'aria-controls': 'lists-charts', dataset: { act: 'charts' },
+    onclick: () => {
+      open = !open;
+      panel.hidden = !open;
+      button.setAttribute('aria-expanded', String(open));
+      button.textContent = open ? 'Hide charts' : 'Show charts';
+      try { localStorage.setItem(KEY, open ? 'open' : 'closed'); } catch { /* private mode */ }
+    } }, open ? 'Hide charts' : 'Show charts');
+  return { button, panel };
 }
 
 /** When a device was last heard from, as the lists word it: "3 hours ago",
