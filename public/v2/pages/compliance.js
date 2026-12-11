@@ -26,9 +26,25 @@ const CSS = `
 .mdm .cmp-search { position: relative; flex: 1 1 240px; max-width: 340px; min-width: 0; }
 .mdm .cmp-search > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-3); pointer-events: none; }
 .mdm .cmp-search > .field { padding-left: 36px; }
-.mdm .cmp-tools select.field { width: auto; min-width: 170px; max-width: 260px; flex: 0 1 auto; }
 .mdm .cmp-clear { margin-left: auto; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 500; color: var(--accent-text); cursor: pointer; min-height: 32px; }
 .mdm .cmp-clear:hover { text-decoration: underline; }
+.mdm .cmp-tools .btn[aria-expanded="true"] { background: var(--surface-2); }
+.mdm .cmp-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 700; }
+.mdm .cmp-badge[hidden] { display: none; }
+.mdm .cmp-panel { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px 14px; margin: 0 20px 14px; padding: 14px; border-radius: 10px; background: var(--surface-2); }
+.mdm .cmp-panel[hidden] { display: none; }
+.mdm .cmp-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mdm .cmp-field .field { width: 100%; }
+.mdm .cmp-field-seen { grid-column: span 2; }
+.mdm .cmp-seen { display: flex; align-items: center; gap: 8px; }
+.mdm .cmp-seen > select { flex: 0 1 220px; min-width: 0; }
+.mdm .cmp-days { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.mdm .cmp-days[hidden] { display: none; }
+.mdm .cmp-days .field { width: 80px; }
+.mdm .cmp-sort { display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--text-3); cursor: pointer; white-space: nowrap; text-align: left; }
+.mdm .cmp-sort:hover, .mdm th[aria-sort] .cmp-sort { color: var(--text); }
+.mdm .cmp-arrow { font-size: 11px; opacity: .45; }
+.mdm th[aria-sort] .cmp-arrow { opacity: 1; }
 .mdm .cmp-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 14px; }
 .mdm .cmp-tabs .pill { flex: none; }
 .mdm .cmp-tabs .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .8; }
@@ -37,6 +53,9 @@ const CSS = `
 .mdm .cmp-tabs .pill.tone-none .dot { display: none; }
 .mdm .cmp-table { border-top: var(--bw) solid var(--border); overflow-x: auto; }
 .mdm .cmp-table td { vertical-align: top; }
+.mdm .cmp-table td[data-col="name"], .mdm .cmp-table td[data-col="site"], .mdm .cmp-table td[data-col="os"], .mdm .cmp-table td[data-col="seen"], .mdm .cmp-table td[data-col="status"] { white-space: nowrap; }
+.mdm .cmp-table td[data-col="detail"] { min-width: 200px; max-width: 340px; }
+.mdm .cmp-table td[data-col="model"] { min-width: 150px; }
 .mdm .cmp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .mdm .cmp-chips .chip { white-space: normal; overflow-wrap: anywhere; cursor: default; }
 .mdm .cmp-none { padding: 28px 20px; border-top: var(--bw) solid var(--border); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
@@ -52,12 +71,15 @@ const CSS = `
 .mdm .cmp-item-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 @media (max-width: 1023.98px) {
   .mdm .cmp-tools { padding: 4px 16px 12px; }
+  .mdm .cmp-panel { margin: 0 16px 12px; }
   .mdm .cmp-tabs { padding: 0 16px 12px; }
 }
 @media (max-width: 599.98px) {
   .mdm .cmp-tools { flex-direction: column; align-items: stretch; }
   .mdm .cmp-search { max-width: none; flex: none; }
-  .mdm .cmp-tools select.field { max-width: none; width: 100%; }
+  .mdm .cmp-panel { grid-template-columns: minmax(0, 1fr); }
+  .mdm .cmp-field-seen { grid-column: auto; }
+  .mdm .cmp-seen > select { flex: 1 1 auto; }
   .mdm .cmp-clear { margin-left: 0; align-self: flex-start; }
   .mdm .cmp-tabs { flex-wrap: nowrap; overflow-x: auto; padding: 0 16px 12px; }
 }`;
@@ -130,28 +152,32 @@ function siteCard(ctx, { id, title, rows, siteName, empty, bad = 'not compliant'
     })) : h('div', { class: 'sub' }, empty));
 }
 /* ── The device list ──────────────────────────────────────────
-   One card: status tabs with counts, a search, filters, the table (or rows on a
-   phone), paging, and a CSV of everything that matches (every page).
+   One card: a search, filters, status tabs with counts, a table whose columns
+   sort (a sort menu on a phone), paging, and a CSV of everything that matches,
+   in the order shown.
    cfg: {
-     id, title, sub,
-     rows:    [{ device, state, … }], already in the order to show,
-     tabs:    [{ id, label, tone, test(row) }], the first is the default,
+     id, title, sub, order: words for the default order ("most requirements missed first"),
+     rows:    [{ device, state, … }], already in the default order,
+     tabs:    [{ id, label, tone, mixed?, test(row) }], the first is the default,
      filters: [{ id, label, all, options: [{ value, label }], test(row, value, tabId) }],
-     statusHead, status(row) → node: the status column, shown on the tab that mixes states,
-     detailHead, detail(row) → node,
+     statusHead, status(row) → node, statusKey(row) → number: the status column, on a tab that mixes states,
+     detailHead, detail(row) → node, detailKey(row), detailType: 'text' | 'num',
      empty(tabId) → text, when nothing is filtered and the tab has no device,
      csv(rows, tab) → { name, kind, header, rows } }
-   The search, filters and tab are kept for the page (ctx.keep[id]); show() sets
-   them from outside (a figure on top, a requirement's count) and scrolls here. */
+   What the list shows is kept for the page (ctx.keep[id]); showInList() sets
+   the tab and filters from outside (a figure on top, a count) and scrolls here. */
 const searchOf = d => [d.name, d.serialNumber, d.model, d.hardwareModel, d.user, d.username, d.realName];
+const DAY = 86400000;
+const SEEN = [['', 'Any time'], ['within', 'Seen in the last'], ['over', 'Not seen in the last']];
+const collate = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 function listState(ctx, id, first) {
-  return ctx.keep[id] || (ctx.keep[id] = { tab: first, q: '', page: 0, pick: {} });
+  return ctx.keep[id] || (ctx.keep[id] = { tab: first, q: '', page: 0, pick: {}, seen: '', days: 30, sort: null, open: ctx.bp !== 'phone' });
 }
 function showInList(ctx, id, { tab, pick } = {}) {
   const ui = ctx.keep[id];
   if (!ui) return;
   if (tab) ui.tab = tab;
-  if (pick) ui.pick = { ...pick };
+  if (pick) { ui.pick = { ...pick }; ui.seen = ''; ui.q = ''; }
   ui.page = 0;
   Promise.resolve(ctx.rerender()).then(() => {
     const box = document.getElementById(id);
@@ -162,25 +188,75 @@ function deviceList(ctx, cfg) {
   const phone = ctx.bp === 'phone', desktop = ctx.bp === 'desktop', touch = !desktop, siteName = siteNameOf(ctx.f);
   const ui = listState(ctx, cfg.id, cfg.tabs[0].id);
   if (!cfg.tabs.some(t => t.id === ui.tab)) ui.tab = cfg.tabs[0].id;
+  const tabOf = () => cfg.tabs.find(t => t.id === ui.tab);
+  const showStatus = () => !!tabOf().mixed;
+  const osOf = d => { const t = fleet.osLabel(d); return t === '—' ? '' : t; };
+  const seenAt = d => fleet.lastSeen(d) || null;
 
-  // A site filter when the devices are at more than one site.
+  /* Filters: the page's own, then site, model and OS when the devices differ in them. */
   const filters = [...(cfg.filters || [])];
-  const sites = [...new Set(cfg.rows.map(x => fleet.siteKey(x.device)))];
-  if (sites.length > 1) {
-    filters.push({ id: 'site', label: 'Site', all: 'All sites', test: (x, v) => fleet.siteKey(x.device) === v,
-      options: sites.map(k => ({ value: k, label: siteName(k) })).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })) });
-  }
+  const distinct = (get, label) => {
+    const n = new Map();
+    cfg.rows.forEach(x => { const v = get(x.device); if (v) n.set(v, (n.get(v) || 0) + 1); });
+    return [...n].map(([value, c]) => ({ value, label: `${label ? label(value) : value} (${fmt(c)})` }));
+  };
+  const sites = distinct(d => fleet.siteKey(d), siteName).sort((a, b) => collate(a.label, b.label));
+  if (sites.length > 1) filters.push({ id: 'site', label: 'Site', all: 'All sites', options: sites, test: (x, v) => fleet.siteKey(x.device) === v });
+  const models = distinct(modelOf).sort((a, b) => collate(a.value, b.value));
+  if (models.length > 1) filters.push({ id: 'model', label: 'Model', all: 'All models', options: models, test: (x, v) => modelOf(x.device) === v });
+  const systems = distinct(osOf).sort((a, b) => collate(b.value, a.value));
+  if (systems.length > 1) filters.push({ id: 'os', label: 'OS version', all: 'All versions', options: systems, test: (x, v) => osOf(x.device) === v });
   filters.forEach(f => { if (ui.pick[f.id] != null && !f.options.some(o => o.value === ui.pick[f.id])) delete ui.pick[f.id]; });
 
-  // The rows on one tab, as searched and filtered (a filter may read the tab: see the requirement filter).
+  const seenTest = x => {
+    if (!ui.seen) return true;
+    const t = seenAt(x.device), cut = Date.now() - ui.days * DAY;
+    return ui.seen === 'within' ? !!t && t >= cut : !t || t < cut;
+  };
+  const filtersOn = () => filters.filter(f => ui.pick[f.id] != null).length + (ui.seen ? 1 : 0);
+  const active = () => !!ui.q.trim() || filtersOn() > 0;
+
+  /* Columns, and how each sorts. first: the direction of the first press. */
+  const COLS = [
+    { id: 'name', label: 'Device', key: x => x.device.name || '', type: 'text' },
+    { id: 'status', label: cfg.statusHead, key: cfg.statusKey, type: 'num', first: 'asc', when: showStatus },
+    { id: 'detail', label: cfg.detailHead, key: cfg.detailKey, type: cfg.detailType || 'text' },
+    { id: 'model', label: 'Model', key: x => modelOf(x.device), type: 'text' },
+    { id: 'os', label: 'OS', key: x => osOf(x.device), type: 'text', first: 'desc' },
+    { id: 'site', label: 'Site', key: x => siteName(fleet.siteKey(x.device)), type: 'text' },
+    { id: 'seen', label: 'Last seen', key: x => seenAt(x.device), type: 'num', first: 'asc', words: ['oldest first', 'newest first'] },
+  ];
+  const shownCols = () => COLS.filter(c => !c.when || c.when());
+  const firstDir = c => c.first || (c.type === 'num' ? 'desc' : 'asc');
+  const dirWords = (c, dir) => (c.words ? c.words[dir === 'asc' ? 0 : 1] : c.type === 'num' ? (dir === 'asc' ? 'lowest first' : 'highest first') : (dir === 'asc' ? 'A to Z' : 'Z to A'));
+  function sorted(rows) {
+    const c = ui.sort && shownCols().find(x => x.id === ui.sort.by);
+    if (!c) return rows;
+    const sign = ui.sort.dir === 'asc' ? 1 : -1;
+    const blank = v => v === null || v === undefined || v === '';
+    return rows.map((x, i) => [x, c.key(x), i]).sort((a, b) => {
+      if (blank(a[1]) || blank(b[1])) return blank(a[1]) - blank(b[1]) || a[2] - b[2];      // no value: always last
+      const d = c.type === 'num' ? a[1] - b[1] : collate(a[1], b[1]);
+      return d * sign || a[2] - b[2];
+    }).map(x => x[0]);
+  }
+  // Press a heading: its first direction, then the other, then back to the list's own order.
+  function pressSort(c) {
+    if (!ui.sort || ui.sort.by !== c.id) ui.sort = { by: c.id, dir: firstDir(c) };
+    else if (ui.sort.dir === firstDir(c)) ui.sort.dir = firstDir(c) === 'asc' ? 'desc' : 'asc';
+    else ui.sort = null;
+    ui.page = 0;
+    drawBody();
+    body.querySelector(`[data-sort="${c.id}"]`)?.focus();
+  }
+
+  // The rows on one tab, searched and filtered (a filter may read the tab: see the requirement filter).
   const onTab = t => {
     const q = ui.q.trim().toLowerCase();
-    return cfg.rows.filter(x => t.test(x) && filters.every(f => ui.pick[f.id] == null || f.test(x, ui.pick[f.id], t.id))
+    return cfg.rows.filter(x => t.test(x) && seenTest(x) && filters.every(f => ui.pick[f.id] == null || f.test(x, ui.pick[f.id], t.id))
       && (!q || searchOf(x.device).some(v => String(v || '').toLowerCase().includes(q))));
   };
-  const active = () => !!ui.q.trim() || filters.some(f => ui.pick[f.id] != null);
-  const tabOf = () => cfg.tabs.find(t => t.id === ui.tab);
-  const current = () => onTab(tabOf());
+  const current = () => sorted(onTab(tabOf()));
 
   /* Tabs */
   const tabsBox = h('div', { class: 'cmp-tabs', role: 'group', 'aria-label': 'Show devices that are' });
@@ -190,42 +266,104 @@ function deviceList(ctx, cfg) {
     h('span', { class: 'dot', 'aria-hidden': 'true' }), t.label, ' ', h('b', fmt(onTab(t).length)))));
   }
 
-  /* Search and filters */
+  /* Search */
   const searchId = `${cfg.id}-search`;
   const hadFocus = document.activeElement && document.activeElement.id === searchId;
   const search = h('input', { class: ['field', touch && 'btn-touch'], id: searchId, type: 'search', value: ui.q, autocomplete: 'off',
     'aria-label': 'Search these devices', placeholder: 'Search name, serial, model or user',
     oninput: e => { ui.q = e.currentTarget.value; ui.page = 0; changed(); } });
   if (hadFocus) requestAnimationFrame(() => { if (search.isConnected) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); } });
-  const selects = filters.map(f => h('select', { class: ['field', touch && 'btn-touch'], 'aria-label': f.label, dataset: { filter: f.id },
-    onchange: e => { const v = e.currentTarget.value; if (v === '') delete ui.pick[f.id]; else ui.pick[f.id] = v; ui.page = 0; changed(); } },
-  h('option', { value: '', selected: ui.pick[f.id] == null }, f.all),
-  f.options.map(o => h('option', { value: o.value, selected: ui.pick[f.id] === o.value }, o.label))));
-  const clearAll = () => { ui.q = ''; ui.pick = {}; ui.page = 0; search.value = ''; selects.forEach(sel => { sel.value = ''; }); changed(); };
+
+  /* The filter panel */
+  const field = (id, label, control) => h('div', { class: 'cmp-field' }, h('label', { class: 'label', for: id }, label), control);
+  const selects = filters.map(f => {
+    const id = `${cfg.id}-f-${f.id}`;
+    return field(id, f.label, h('select', { class: ['field', touch && 'btn-touch'], id, dataset: { filter: f.id },
+      onchange: e => { const v = e.currentTarget.value; if (v === '') delete ui.pick[f.id]; else ui.pick[f.id] = v; ui.page = 0; changed(); } },
+    h('option', { value: '', selected: ui.pick[f.id] == null }, f.all),
+    f.options.map(o => h('option', { value: o.value, selected: ui.pick[f.id] === o.value }, o.label))));
+  });
+  const daysId = `${cfg.id}-days`;
+  const days = h('input', { class: ['field', touch && 'btn-touch'], id: daysId, type: 'number', min: '1', max: '3650', step: '1', inputmode: 'numeric', value: String(ui.days),
+    'aria-label': 'Number of days', dataset: { filter: 'days' },
+    oninput: e => {
+      const n = Number(e.currentTarget.value), ok = Number.isInteger(n) && n >= 1 && n <= 3650;
+      e.currentTarget.classList.toggle('is-bad', !ok);
+      if (ok) { ui.days = n; ui.page = 0; changed(); }
+    } });
+  const daysBox = h('span', { class: 'cmp-days' }, days, h('span', { class: 'sub' }, 'days'));
+  const seenSel = h('select', { class: ['field', touch && 'btn-touch'], id: `${cfg.id}-f-seen`, dataset: { filter: 'seen' },
+    onchange: e => { ui.seen = e.currentTarget.value; daysBox.hidden = !ui.seen; ui.page = 0; changed(); if (ui.seen) days.focus(); } },
+  SEEN.map(([v, label]) => h('option', { value: v, selected: ui.seen === v }, label)));
+  daysBox.hidden = !ui.seen;
+  const seenField = h('div', { class: 'cmp-field cmp-field-seen' }, h('label', { class: 'label', for: `${cfg.id}-f-seen` }, 'Last seen'), h('div', { class: 'cmp-seen' }, seenSel, daysBox));
+
+  // On a phone there are no headings to press, so the sort is a menu here.
+  const sortSel = phone ? h('select', { class: 'field btn-touch', id: `${cfg.id}-sort`, dataset: { filter: 'sort' }, onchange: e => {
+    const v = e.currentTarget.value;
+    ui.sort = v ? { by: v.split('|')[0], dir: v.split('|')[1] } : null; ui.page = 0; drawBody();
+  } }) : null;
+  function drawSortSel() {
+    if (!sortSel) return;
+    const now = ui.sort ? `${ui.sort.by}|${ui.sort.dir}` : '';
+    setChildren(sortSel, h('option', { value: '', selected: !now }, cfg.order ? `Default: ${cfg.order}` : 'Default order'),
+      shownCols().flatMap(c => [firstDir(c), firstDir(c) === 'asc' ? 'desc' : 'asc'].map(dir => {
+        const v = `${c.id}|${dir}`;
+        return h('option', { value: v, selected: v === now }, `${c.label}: ${dirWords(c, dir)}`);
+      })));
+  }
+  const panel = h('div', { class: 'cmp-panel', id: `${cfg.id}-filters`, role: 'group', 'aria-label': 'Filters' },
+    selects, seenField, sortSel ? field(`${cfg.id}-sort`, 'Sort by', sortSel) : null);
+  panel.hidden = !ui.open;
+
+  const clearAll = () => {
+    ui.q = ''; ui.pick = {}; ui.seen = ''; ui.page = 0;
+    search.value = ''; panel.querySelectorAll('select[data-filter]:not([data-filter="sort"])').forEach(sel => { sel.value = ''; });
+    daysBox.hidden = true; changed();
+  };
   const clearBtn = h('button', { type: 'button', class: 'cmp-clear', dataset: { act: 'clear-filters' }, onclick: clearAll }, 'Clear filters');
-  function changed() { clearBtn.hidden = !active(); drawTabs(); drawBody(); }
+  const badge = h('span', { class: 'cmp-badge' });
+  const filterBtn = h('button', { type: 'button', class: ['btn', touch && 'btn-touch'], 'aria-expanded': String(ui.open), 'aria-controls': `${cfg.id}-filters`, dataset: { act: 'filters' },
+    onclick: e => { ui.open = !ui.open; panel.hidden = !ui.open; e.currentTarget.setAttribute('aria-expanded', String(ui.open)); } },
+  filterIcon(), 'Filters', badge);
+  function changed() {
+    const n = filtersOn();
+    badge.textContent = n ? fmt(n) : ''; badge.hidden = !n;
+    filterBtn.setAttribute('aria-label', n ? `Filters, ${n} on` : 'Filters');
+    clearBtn.hidden = !active();
+    drawTabs(); drawBody();
+  }
 
   /* Rows */
-  const dash = h('span', { class: 'muted' }, '—');
-  const showStatus = () => !!tabOf().mixed;
+  const dash = () => h('span', { class: 'muted' }, '—');
+  function head(c) {
+    const on = ui.sort && ui.sort.by === c.id;
+    return h('th', { scope: 'col', 'aria-sort': on ? (ui.sort.dir === 'asc' ? 'ascending' : 'descending') : null },
+      h('button', { type: 'button', class: 'cmp-sort', dataset: { sort: c.id }, title: on ? `Sorted ${dirWords(c, ui.sort.dir)}. Press to ${ui.sort.dir === firstDir(c) ? 'reverse' : 'go back to the default order'}.` : `Sort by ${c.label}`,
+        onclick: () => pressSort(c) }, c.label,
+      h('span', { class: 'cmp-arrow', 'aria-hidden': 'true' }, on ? (ui.sort.dir === 'asc' ? '↑' : '↓') : '↕')));
+  }
+  const cell = {
+    name: x => h('td', { dataset: { col: 'name' } }, h('a', { class: 'link', style: 'font-weight: 500', href: href(pageOf(x.device), x.device.id) }, x.device.name || '(unnamed)'),
+      x.device.serialNumber ? h('div', { class: 'label mono' }, x.device.serialNumber) : null),
+    status: x => h('td', { dataset: { col: 'status' } }, cfg.status(x)),
+    detail: x => h('td', { dataset: { col: 'detail' } }, cfg.detail(x)),
+    model: x => h('td', { dataset: { col: 'model' } }, modelOf(x.device) || dash()),
+    os: x => h('td', { dataset: { col: 'os' } }, osOf(x.device) || dash()),
+    site: x => h('td', { dataset: { col: 'site' } }, siteName(fleet.siteKey(x.device))),
+    seen: x => { const t = seenAt(x.device); return h('td', { dataset: { col: 'seen' } }, t ? fmtDay(t) : dash(), t ? h('div', { class: 'label' }, agoWords(t)) : null); },
+  };
   function table(slice) {
-    const heads = ['Device', showStatus() ? cfg.statusHead : null, cfg.detailHead, 'Model', 'Site', 'Last seen'].filter(Boolean);
-    return h('div', { class: 'cmp-table' }, h('table', { class: ['tbl', !desktop && 'tight'], style: 'min-width: 720px' },
-      h('thead', h('tr', heads.map(t => h('th', { scope: 'col' }, t)))),
-      h('tbody', slice.map(x => { const d = x.device; return h('tr', { dataset: { device: d.id } },
-        h('td', h('a', { class: 'link', style: 'font-weight: 500', href: href(pageOf(d), d.id) }, d.name || '(unnamed)'),
-          d.serialNumber ? h('div', { class: 'label mono' }, d.serialNumber) : null),
-        showStatus() ? h('td', { style: 'white-space: nowrap' }, cfg.status(x)) : null,
-        h('td', { style: 'min-width: 220px' }, cfg.detail(x)),
-        h('td', modelOf(d) || dash.cloneNode(true)),
-        h('td', siteName(fleet.siteKey(d))),
-        h('td', { style: 'white-space: nowrap' }, fleet.lastSeen(d) ? fmtDay(fleet.lastSeen(d)) : dash.cloneNode(true))); }))));
+    const cols = shownCols();
+    return h('div', { class: 'cmp-table' }, h('table', { class: ['tbl', !desktop && 'tight'], style: 'min-width: 820px' },
+      h('thead', h('tr', cols.map(head))),
+      h('tbody', slice.map(x => h('tr', { dataset: { device: x.device.id } }, cols.map(c => cell[c.id](x)))))));
   }
   function items(slice) {
-    return slice.map(x => { const d = x.device; return h('a', { class: 'cmp-item', href: href(pageOf(d), d.id), dataset: { device: d.id } },
+    return slice.map(x => { const d = x.device, t = seenAt(d); return h('a', { class: 'cmp-item', href: href(pageOf(d), d.id), dataset: { device: d.id } },
       h('div', { class: 'cmp-item-top' }, h('span', { class: 'cmp-item-name' }, d.name || '(unnamed)'), showStatus() ? cfg.status(x) : null),
       cfg.detail(x),
-      h('div', { class: 'label', style: 'overflow-wrap: anywhere' }, [modelOf(d), siteName(fleet.siteKey(d)), fleet.lastSeen(d) ? `seen ${fmtDay(fleet.lastSeen(d))}` : ''].filter(Boolean).join(' · '))); });
+      h('div', { class: 'label', style: 'overflow-wrap: anywhere' }, [modelOf(d), osOf(d), siteName(fleet.siteKey(d)), t ? `seen ${agoWords(t)}` : 'never seen'].filter(Boolean).join(' · '))); });
   }
   function nothing() {
     if (active()) {
@@ -236,29 +374,46 @@ function deviceList(ctx, cfg) {
     return h('div', { class: 'cmp-none sub' }, cfg.empty(ui.tab));
   }
 
+  const subLine = h('div', { class: 'sub', style: 'margin-top: 2px' });
   const body = h('div');
   function drawBody() {
+    if (ui.sort && !shownCols().some(c => c.id === ui.sort.by)) ui.sort = null;
     const rows = current();
     ui.page = Math.min(Math.max(0, ui.page), Math.max(0, Math.ceil(rows.length / PER_PAGE) - 1));
     const slice = rows.slice(ui.page * PER_PAGE, ui.page * PER_PAGE + PER_PAGE);
+    const c = ui.sort && COLS.find(x => x.id === ui.sort.by);
+    const order = c ? `sorted by ${c.label.toLowerCase()}, ${dirWords(c, ui.sort.dir)}` : cfg.order;
+    setChildren(subLine, [cfg.sub, order].filter(Boolean).join(' · '));
+    subLine.hidden = !subLine.textContent;
+    drawSortSel();
     setChildren(body, slice.length ? (phone ? items(slice) : table(slice)) : nothing(),
       rows.length ? pagerBar({ page: ui.page, per: PER_PAGE, total: rows.length, noun: ['device', 'devices'], touch: phone,
         move: by => { ui.page += by; drawBody(); if (box.getBoundingClientRect().top < 0) box.scrollIntoView({ block: 'start' }); } }) : null);
   }
 
-  const csvBtn = h('button', { type: 'button', class: ['btn', touch && 'btn-touch'], dataset: { act: 'csv' }, title: 'Download every device that matches, on all pages',
+  const csvBtn = h('button', { type: 'button', class: ['btn', touch && 'btn-touch'], dataset: { act: 'csv' }, title: 'Download every device that matches, on all pages, in this order',
     onclick: () => { const rows = current(); if (rows.length) downloadCsv(cfg.csv(rows, ui.tab)); } }, icon('download', 16), phone ? 'CSV' : 'Export CSV');
-  clearBtn.hidden = !active();
   const box = h('section', { class: 'card', id: cfg.id, tabindex: '-1', 'aria-labelledby': `${cfg.id}-h`, dataset: { part: cfg.id }, style: 'outline: none' },
     h('div', { style: `display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: ${phone ? '16px 16px 12px' : '18px 20px 12px'}` },
-      h('div', { style: 'flex: 1 1 200px; min-width: 0' }, h('h2', { class: 'h2', id: `${cfg.id}-h` }, cfg.title),
-        cfg.sub ? h('div', { class: 'sub', style: 'margin-top: 2px' }, cfg.sub) : null),
+      h('div', { style: 'flex: 1 1 200px; min-width: 0' }, h('h2', { class: 'h2', id: `${cfg.id}-h` }, cfg.title), subLine),
       csvBtn),
-    h('div', { class: 'cmp-tools' }, h('div', { class: 'cmp-search' }, icon('search', 16, 2), search), selects, clearBtn),
-    tabsBox, body);
-  drawTabs();
-  drawBody();
+    h('div', { class: 'cmp-tools' }, h('div', { class: 'cmp-search' }, icon('search', 16, 2), search), filterBtn, clearBtn),
+    panel, tabsBox, body);
+  changed();
   return box;
+}
+function filterIcon() {
+  return h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'aria-hidden': 'true' },
+    h('path', { d: 'M4 6h16 M7 12h10 M10 18h4' }));
+}
+// "today", "3 days ago", "5 weeks ago"
+function agoWords(t) {
+  const d = Math.floor((Date.now() - t) / DAY);
+  if (d <= 0) return 'today';
+  if (d === 1) return 'yesterday';
+  if (d < 14) return `${d} days ago`;
+  if (d < 60) return `${Math.floor(d / 7)} weeks ago`;
+  return `${Math.floor(d / 30)} months ago`;
 }
 // "3 devices can't be judged: Extension attributes were not read from Jamf Pro (3)"
 function unknownNote(list, noun = 'device') {
@@ -358,7 +513,8 @@ function summaryPage(ctx, f, reqs, manage) {
   const STATUS = { failing: ['Not compliant', 'bad'], unknown: ["Can't be judged", ''], compliant: ['Compliant', 'ok'] };
   const list = deviceList(ctx, {
     id: LIST, title: 'Devices',
-    sub: n.failing ? `${count(n.failing, 'device')} not compliant · most requirements missed first` : (n.devices ? 'Every device that could be judged meets all of its requirements' : null),
+    sub: n.failing ? `${count(n.failing, 'device')} not compliant` : (n.devices ? 'Every device that could be judged meets all of its requirements' : null),
+    order: 'most requirements missed first',
     rows: listed,
     tabs: [
       { id: 'failing', label: 'Not compliant', tone: 'bad', test: x => x.state === 'failing' },
@@ -372,8 +528,8 @@ function summaryPage(ctx, f, reqs, manage) {
       // Not compliant: devices that miss this one. Can't be judged: devices where this one can't be. Otherwise: devices it applies to.
       test: (x, id, tab) => x.results.some(r => r.req.id === id && (tab === 'failing' ? r.state === 'failed' : tab === 'unknown' ? r.state === 'unknown' : true)),
     }],
-    statusHead: 'Status', status: x => chip(...STATUS[x.state]),
-    detailHead: 'Requirements not met',
+    statusHead: 'Status', status: x => chip(...STATUS[x.state]), statusKey: x => order[x.state],
+    detailHead: 'Requirements not met', detailType: 'num', detailKey: x => x.failed.length,
     detail: x => {
       const pick = ui[LIST].pick.req;
       if (x.state === 'failing') {
@@ -476,7 +632,8 @@ function requirementPage(ctx, f, reqs, manage) {
   const reasons2 = [...new Set(s.rows.filter(x => x.state !== 'met').map(whyOf))].sort();
   const list2 = deviceList(ctx, {
     id: LIST, title: 'Devices',
-    sub: offSite ? null : (s.failed.length ? `${count(s.failed.length, 'device')} ${s.failed.length === 1 ? "doesn't" : "don't"} meet it · by site, then name` : null),
+    sub: offSite ? null : (s.failed.length ? `${count(s.failed.length, 'device')} ${s.failed.length === 1 ? "doesn't" : "don't"} meet it` : null),
+    order: 'by site, then name',
     rows: listed,
     tabs: [
       { id: 'failed', label: 'Not met', tone: 'bad', test: x => x.state === 'failed' },
@@ -485,8 +642,8 @@ function requirementPage(ctx, f, reqs, manage) {
       { id: 'all', label: 'All', mixed: true, test: () => true },
     ],
     filters: reasons2.length > 1 ? [{ id: 'why', label: 'Reason', all: 'Any reason', options: reasons2.map(w => ({ value: w, label: w })), test: (x, w) => whyOf(x) === w }] : [],
-    statusHead: 'Status', status: x => chip(...STATE_CHIPS[x.state]),
-    detailHead: 'Result',
+    statusHead: 'Status', status: x => chip(...STATE_CHIPS[x.state]), statusKey: x => order[x.state],
+    detailHead: 'Result', detailKey: x => x.reason,
     detail: x => h('span', { class: x.state === 'failed' ? 't-bad' : 'label', style: 'overflow-wrap: anywhere' }, x.reason),
     empty: tab => (offSite ? `${r.name} doesn't apply at ${siteName(state.site)}.`
       : tab === 'failed' ? 'Every device it applies to meets it.' : tab === 'unknown' ? 'Every device could be checked.' : 'No device meets it yet.'),

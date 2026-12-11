@@ -13,6 +13,12 @@ All notable changes to MDMLens are listed here. Versions follow
   under "Why devices fail it" open the list that way. The CSV holds every
   device that matches, on all pages. `#/compliance?status=failing&req=<id>`
   links straight to a filtered list.
+- **Sorting and more filters** on those lists: press a column heading to sort
+  (again to reverse, a third time for the list's own order; a Sort by menu on
+  a phone). A **Filters** panel, with a count of the filters that are on, adds
+  Model, OS version and **Last seen**: seen, or not seen, in the last number of
+  days you type. The lists gain an OS column, and Last seen says how long ago.
+  The CSV follows the order shown.
 - **Paging** looks the same under every list: the range and total on the
   left, Previous · Page 2 of 5 · Next on the right (arrows only on a phone).
   The Compliance page's pager had lost its styles.
