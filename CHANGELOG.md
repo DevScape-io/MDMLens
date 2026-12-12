@@ -11,6 +11,16 @@ All notable changes to MDMLens are listed here. Versions follow
   root-only file mounted at `/run/secrets/mdmlens_key`). `deploy/secret-key.sh`
   makes the key and mounts it; the log shows its fingerprint at start-up. Nothing
   uses it yet: it is the groundwork for Jamf webhooks and their destinations.
+- **Stored secrets are encrypted** when that key is set up: the Jamf client
+  secret, SMTP password and webhook address in `config.json`. Secrets saved by an
+  earlier version are encrypted at the first start with the key. A secret that
+  cannot be decrypted (the key is missing or different) is kept as it is and
+  reported in the log, never thrown away.
+- **Groundwork for Jamf webhooks** (off until turned on): a SQLite database,
+  `relay.db`, for events and the messages sent for them; a snapshot command for
+  consistent backups, which the deploy helper now uses; and a log line when the
+  server is kept busy for more than a quarter of a second, to measure whether
+  webhooks would have to wait during a refresh from Jamf Pro.
 
 ### Changed
 - **Compliance device lists** sit right under the figures and can be narrowed:

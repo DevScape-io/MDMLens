@@ -59,10 +59,17 @@ health() {
 backup_data() {
   exists "$CONTAINER" || return 0
   local image out
+  local -a skip=()
   image=$(docker inspect -f '{{.Image}}' "$CONTAINER")
   out=$BACKUP_DIR/data-$(date +%Y%m%d-%H%M%S).tgz
+  # The relay database is in use: archive a consistent copy of it
+  # (relay-snapshot.sqlite) and leave the live files out. If the copy cannot
+  # be made (an older image, or no relay database yet), archive everything.
+  if running "$CONTAINER" && docker exec -u node "$CONTAINER" node lib/relay/snapshot.js >/dev/null 2>&1; then
+    skip=(--exclude=./relay.db --exclude=./relay.db-wal --exclude=./relay.db-shm)
+  fi
   if docker run --rm --volumes-from "$CONTAINER" -v "$BACKUP_DIR:/backup" --entrypoint tar \
-       "$image" czf "/backup/$(basename "$out")" -C /data . >/dev/null 2>&1; then
+       "$image" czf "/backup/$(basename "$out")" "${skip[@]}" -C /data . >/dev/null 2>&1; then
     chmod 600 "$out" 2>/dev/null || true; log "Backed up /data → $out"
   else
     log "WARNING: could not back up /data (continuing)"

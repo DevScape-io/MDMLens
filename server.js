@@ -177,12 +177,30 @@ const PLANS_CACHE = path.join(CACHE_DIR, 'update-plans.json');
 
 let config = {};
 
+// The key that encrypts secrets kept in /data (lib/secret-box.js). Read once;
+// null when none is set up, and then secrets stay as they were, in plain text.
+let SECRET_KEY = null;
+let secretKeyProblem = '';
+try { SECRET_KEY = require('./lib/secret-box').loadKey(); } catch (err) { secretKeyProblem = err.message; }
+
 function loadConfig() {
+  let secrets = null;
   try {
     if (fs.existsSync(CONFIG_FILE)) config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) || {};
+    secrets = require('./lib/config-secrets').openSecrets(config, SECRET_KEY);
   } catch (err) {
     console.warn('[config] load failed:', err.message);
     config = {};
+  }
+  if (secrets) {
+    const said = require('./lib/config-secrets').describe(secrets);
+    if (said) (secrets.unreadable.length ? console.error : console.log)(`[secrets] Stored secrets: ${said}`);
+    if (secrets.unreadable.length) console.error('[secrets] Put back the encryption key they were saved with, or enter those secrets again in Settings');
+    // Encrypt what an earlier version (or a server without a key) saved in plain text.
+    if (SECRET_KEY && secrets.plain.length) {
+      try { saveConfig(); console.log(`[secrets] Encrypted ${secrets.plain.length} stored secret${secrets.plain.length === 1 ? '' : 's'} in config.json`); }
+      catch (err) { console.error('[secrets] Could not encrypt the stored secrets:', err.message); }
+    }
   }
   // The old per-user login stored a plaintext Jamf password here. It is no
   // longer used — remove it so the credential doesn't linger on disk.
@@ -207,7 +225,7 @@ function loadConfig() {
 function saveConfig() {
   fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true });
   const tmp = `${CONFIG_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(config, null, 2), { mode: 0o600 });
+  fs.writeFileSync(tmp, JSON.stringify(require('./lib/config-secrets').forDisk(config, SECRET_KEY), null, 2), { mode: 0o600 });
   fs.renameSync(tmp, CONFIG_FILE);
 }
 
@@ -3437,6 +3455,7 @@ app.use((err, req, res, next) => {
 // non-routable. The Docker image overrides this to 0.0.0.0 so the container's
 // published port works — limit exposure with `-p 127.0.0.1:3000:3000` on host.
 console.log(`[version] MDMLens ${APP_RELEASE || '?'} (build ${APP_VERSION.version}${APP_VERSION.date ? `, ${APP_VERSION.date}` : ''})`);
+logSecretKey();
 loadConfig();
 productDb();
 if (process.env.ACCESS_MODE) console.warn('[config] ACCESS_MODE is no longer used and is ignored: everyone signs in with an account');
@@ -3461,6 +3480,30 @@ setInterval(notifyTick, NOTIFY_TICK_MS).unref();
 setTimeout(securityFeedTick, testMs('SECURITY_FEED_FIRST_MS', 30 * 1000)).unref();
 setInterval(securityFeedTick, 30 * 60 * 1000).unref();
 
+// How long the one server thread is kept busy, logged when it passes a quarter
+// of a second: tells whether webhooks would have to wait during a Jamf refresh.
+require('./lib/loop-lag').start();
+
+// The Jamf webhook relay (lib/relay/). Off until turned on with RELAY=on or
+// relay.enabled in config.json; while off, relay.db is never created.
+const relayOn = () => process.env.RELAY === 'on' || config.relay?.enabled === true;
+let relayStoreMemo = null;
+function relayStore() {
+  return (relayStoreMemo ||= require('./lib/relay/store').open({ dataDir: DATA_DIR }));
+}
+if (relayOn()) {
+  try {
+    const c = relayStore().eventCounts();
+    console.log(`[relay] On. ${c.total} event${c.total === 1 ? '' : 's'} received in the last 24 hours`);
+  } catch (err) { console.error('[relay] Could not open relay.db:', err.message); }
+  setInterval(() => {
+    try {
+      const r = relayStore().prune();
+      if (r.events) console.log(`[relay] Removed ${r.events} event${r.events === 1 ? '' : 's'} past their keep date`);
+    } catch (err) { console.warn('[relay] clean-up failed:', err.message); }
+  }, 60 * 60 * 1000).unref();
+}
+
 settleJamfCertificate().catch(err => console.warn('[jamf] certificate check failed:', err.message));
 
 // The way back in for someone whose phone and recovery codes are both gone and
@@ -3484,20 +3527,14 @@ const httpServer = app.listen(PORT, HOST, () => {
   console.log('\n┌─────────────────────────────────────────┐');
   console.log(`│  MDMLens          http://localhost:${PORT}  │`);
   console.log('└─────────────────────────────────────────┘\n');
-  logSecretKey();
 });
 
-// Says at start-up whether stored secrets can be encrypted, with a fingerprint
+// Says at start-up whether stored secrets are encrypted, with a fingerprint
 // to compare against the key file (deploy/secret-key.sh prints the same one).
 function logSecretKey() {
-  const box = require('./lib/secret-box');
-  try {
-    const key = box.loadKey();
-    if (key) console.log(`[secrets] Encryption key loaded (fingerprint ${box.fingerprint(key)})`);
-    else console.log('[secrets] No encryption key (MDMLENS_SECRET_KEY): destinations that need a password or key cannot be saved');
-  } catch (err) {
-    console.error(`[secrets] ${err.message}`);
-  }
+  if (secretKeyProblem) console.error(`[secrets] ${secretKeyProblem}`);
+  else if (SECRET_KEY) console.log(`[secrets] Encryption key loaded (fingerprint ${require('./lib/secret-box').fingerprint(SECRET_KEY)})`);
+  else console.log('[secrets] No encryption key (MDMLENS_SECRET_KEY): secrets are saved unencrypted, and webhook destinations that need one cannot be saved');
 }
 
 // `docker stop` sends SIGTERM: finish the requests in flight, then leave (files
@@ -3505,7 +3542,10 @@ function logSecretKey() {
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.once(sig, () => {
     console.log(`[server] ${sig}: shutting down`);
-    httpServer.close(() => process.exit(0));
+    httpServer.close(() => {
+      try { relayStoreMemo?.close(); } catch { /* already closed */ }
+      process.exit(0);
+    });
     httpServer.closeIdleConnections?.();
     setTimeout(() => process.exit(0), 5000).unref();
   });

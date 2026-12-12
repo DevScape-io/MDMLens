@@ -171,7 +171,24 @@ address; 0600), `users.json` (accounts; 0600), `sessions.json`, `device-key`
 (the Jamf inventory, with names and email addresses), `history.json`,
 `alerts.json`, `notifications.json`, `apple-security.json`, and optionally
 `apple-products.json`. The README's "Data files" table says what each holds.
+With an encryption key (see "Encryption key for stored secrets") the Jamf client
+secret, SMTP password and webhook address in `config.json` are stored encrypted.
+When Jamf webhooks are on, `relay.db` (with `-wal` and `-shm` files) holds the
+events received and the messages sent, kept 30 days; `relay-snapshot.sqlite` is
+a consistent copy of it, written for backups.
 Back up the whole folder and treat the backups as sensitive.
+
+A plain copy of `relay.db` taken while MDMLens runs may be inconsistent. Before
+archiving `/data` yourself, write a snapshot and archive that instead:
+
+```bash
+docker exec -u node mdmlens node lib/relay/snapshot.js     # writes /data/relay-snapshot.sqlite
+```
+
+A data folder restored with a snapshot but no `relay.db` is rebuilt from the
+snapshot at the next start. The deploy helper (`deploy/install.sh`) does all of
+this itself; after updating MDMLens from a version without it, install the new
+helper once with `sudo install -m 755 deploy/mdmlens-deploy /usr/local/sbin/mdmlens-deploy`.
 
 ---
 
