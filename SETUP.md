@@ -721,6 +721,32 @@ sudo bash deploy/cloudflared.sh status
 The tunnel then shows as Healthy in Cloudflare. It needs outbound port 7844
 (TCP and UDP) to Cloudflare. Nothing is published yet.
 
+**Already run a tunnel on another server?** Use it instead of steps 1 and 2: add
+the route below to that tunnel, with the service pointing at MDMLens over your
+network (e.g. `http://10.0.0.5:3000`) instead of `127.0.0.1`. Two things to check:
+
+- The connector's server must be allowed through the port guard. `restrict-port.sh`
+  lets one address or range reach port 3000, so either route through your reverse
+  proxy (already allowed; the service is then its address) or allow a range that
+  covers both (`sudo bash deploy/restrict-port.sh 10.0.0.0/24`). If the tunnel has
+  several connectors (replicas), each one's server must be allowed.
+- Without the reverse proxy, the webhook crosses your network over plain HTTP.
+  It carries the Jamf key, so prefer the proxy (HTTPS) unless the two servers
+  share a trusted network segment.
+
+For a tunnel managed in the dashboard, add the route under the tunnel's
+Public hostnames. For one managed with a `config.yml`, add an ingress rule above
+the catch-all, then `cloudflared tunnel route dns <tunnel> hooks.example.org`:
+
+```yaml
+ingress:
+  - hostname: hooks.example.org
+    path: ^/in/jamf$
+    service: http://10.0.0.5:3000
+  # … your existing rules …
+  - service: http_status:404
+```
+
 **3. Publish only the webhook path**, once your MDMLens version receives webhooks.
 In the tunnel, add a public hostname (also called a published application route):
 
