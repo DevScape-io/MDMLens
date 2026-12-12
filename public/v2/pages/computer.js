@@ -9,6 +9,7 @@ import { loadFleet, loadComputers, settings } from '../data.js';
 import { fmtDate, fmtStorage, humanize } from '../format.js';
 import { href } from '../pages.js';
 import { complianceCard } from './compliance.js';
+import { deviceEventsCard } from './settings-relay.js';
 import {
   pageHead, clearPageHead, notConnected, liveDevice, refreshButton, deviceProblem, kvCard, networkCard, inventorySections,
   jamfLink, whenText, siteOf, assignedUser, supportsUpTo, behindText, onOff, securityUpdatesCard,
@@ -128,6 +129,7 @@ async function render(ctx) {
     ctx.keep.refreshErr ? errorState(ctx.keep.refreshErr, { what: "Couldn't refresh this computer, so this is the earlier answer" }) : null,
     h('div', { class: 'detail-grid' }, cards),
     complianceCard(cachedRecord, { phone }),
+    deviceEventsCard('computer', d.id ?? id, { phone }),
     appsCard,
     inventorySections(d, ctx));
 }

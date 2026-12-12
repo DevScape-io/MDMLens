@@ -9,6 +9,7 @@ import { loadFleet, loadMobile, settings } from '../data.js';
 import { fmt, plural, fmtDate, fmtStorage } from '../format.js';
 import { href } from '../pages.js';
 import { complianceCard } from './compliance.js';
+import { deviceEventsCard } from './settings-relay.js';
 import {
   pageHead, clearPageHead, notConnected, liveDevice, refreshButton, deviceProblem, kvCard, networkCard, inventorySections,
   jamfLink, whenText, siteOf, assignedUser, supportsUpTo, behindText, yesNo, onOff, NO_ROLE, securityUpdatesCard,
@@ -125,6 +126,7 @@ async function render(ctx) {
     ctx.keep.refreshErr ? errorState(ctx.keep.refreshErr, { what: "Couldn't refresh this device, so this is the earlier answer" }) : null,
     h('div', { class: 'detail-grid' }, cards),
     complianceCard(known, { phone }),
+    deviceEventsCard('mobile', d.id ?? id, { phone }),
     appsCard,
     inventorySections(d, ctx));
 }

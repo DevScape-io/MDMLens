@@ -36,8 +36,10 @@ async function render(ctx) {
       action: can('readSettings') ? { label: 'Open Settings', href: '#/settings/jamf', primary: true } : null,
     });
   }
-  const [f, history, alerts, services] = await Promise.all([
+  const [f, history, alerts, services, relay] = await Promise.all([
     loadFleet(), soft(loadHistory(), []), soft(loadAlerts(), { marks: {}, disabled: [] }), soft(loadServices(), { checks: [] }),
+    // Jamf webhook messages that could not be sent (the relay): shown under Needs attention.
+    can('readSettings') && can('seeAlerts') ? soft(api.get('/api/admin/relay/summary'), null) : null,
   ]);
   const ui = ctx.keep;
   if (!ui.trendDays) Object.assign(ui, { trendDays: 90, showHidden: false, alertErr: '', expand: {} });
@@ -151,11 +153,19 @@ async function render(ctx) {
       ] : null,
     ] : null;
     const shown = [...live, ...acked];
+    // Messages for Jamf webhooks that failed in the last day (Settings › Event log).
+    const relayRow = relay && relay.failed24h ? h('div', { class: 'row attn-row', dataset: { alert: 'relay' } },
+      h('div', { class: 'row-main' },
+        h('a', { class: 'link attn-link', href: '#/settings/events?status=problems' }, `${count(relay.failed24h, 'webhook message')} could not be sent`),
+        h('div', { class: 'label' }, `In the last 24 hours, to ${count(relay.destinations, 'destination')} · see the event log`)),
+      phone ? null : chip('Failed', 'bad')) : null;
+    const open = shown.length + (relayRow ? 1 : 0);
     return h('section', { class: 'card', 'aria-labelledby': 'attn-h' },
       h('div', { class: 'card-head' }, h('h2', { class: 'h2', id: 'attn-h', style: 'flex-grow: 1' }, 'Needs attention'),
-        shown.length ? chip(`${fmt(shown.length)} open`) : chip('All clear', 'ok')),
+        open ? chip(`${fmt(open)} open`) : chip('All clear', 'ok')),
       ui.alertErr ? h('div', { class: 'alert', role: 'alert', style: 'margin: 0 20px 12px' }, ui.alertErr) : null,
-      shown.length ? shown.map(row) : h('div', { class: 'row attn-clear' },
+      relayRow,
+      shown.length ? shown.map(row) : relayRow ? null : h('div', { class: 'row attn-clear' },
         h('div', { style: 'font-weight: 500' }, `Nothing ${parts.length ? 'else ' : ''}needs attention${site === 'all' ? '' : ' at this site'} right now.`),
         h('div', { class: 'sub' }, 'Every device is managed, checking in and within the rules you set.')),
       hidden);

@@ -106,6 +106,8 @@ docker run --rm -v mdmlens-data:/data -v "$PWD":/backup debian:stable-slim \
 | `NODE_EXTRA_CA_CERTS` | Path inside the container to a PEM file with your own certificate authority (mount the file too), when the mail server or webhook uses one (see "Notifications") |
 | `MDMLENS_SECRET_KEY` | The key that encrypts secrets stored in `/data`: 32 random bytes as base64 (`openssl rand -base64 32`). Better: mount it as a file instead (see "Encryption key for stored secrets") |
 | `MDMLENS_SECRET_KEY_FILE` | Path inside the container to a file holding that key (default `/run/secrets/mdmlens_key`) |
+| `RELAY` | `on` turns on receiving Jamf webhooks (otherwise Settings › Jamf webhooks does) |
+| `RELAY_JAMF_IPS` | `off` stops the daily download of Jamf Cloud's address list (the copy bundled with MDMLens is used) |
 | `WEBHOOK_ALLOW_PRIVATE` | `true` lets the webhook be an address on your own network (normally refused; see Security Notes) |
 | `APPLE_SECURITY_FEED` | `off` stops MDMLens fetching the Apple security feed (see "The Health page"); a copy already stored is still used |
 | `APPLE_SECURITY_FEED_URL` | Another copy of the SOFA v2 feeds, e.g. a mirror inside your network (`https://` only) |
@@ -797,7 +799,9 @@ Browser Integrity Check off and sets Security Level to Essentially Off. If Bot
 Fight Mode is on for the domain, watch Security › Events after the first
 webhook: a challenged webhook shows there, and never in MDMLens.
 
-**6. Tell MDMLens who the proxy is, then add the webhooks in Jamf Pro.**
+**6. Tell MDMLens who the proxy is, then add the webhooks in Jamf Pro.** The
+**encryption key** (above) should be set up first: destinations other than email
+can't be saved without it.
 
 - MDMLens reads the caller's address from Cloudflare's `CF-Connecting-IP` header,
   but only when the request comes straight from an address in `TRUST_PROXY`.
@@ -805,9 +809,12 @@ webhook: a challenged webhook shows there, and never in MDMLens.
   should already name; through your own connector on the MDMLens host, add
   `127.0.0.1`. Without it, every webhook seems to come from the proxy and the
   address check below can't tell Jamf Cloud from anyone else.
-- In MDMLens, turn on receiving webhooks and make a key. The key is shown once;
-  MDMLens keeps only a hash of it. Making a new key keeps the old one working for
-  a day, so each webhook in Jamf Pro can be changed over.
+- In MDMLens, Settings › Jamf webhooks: **Turn on**, enter the **Public address**
+  (`https://hooks.example.org`, only used to show the full URL), and **Make a
+  key**. The key is shown once; MDMLens keeps only a hash of it. Making a new key
+  keeps the old one working for a day, so each webhook in Jamf Pro can be changed
+  over. (`RELAY=on` in the environment turns receiving on instead, and the page
+  then can't turn it off.)
 - MDMLens also checks the caller against its own copy of Jamf Cloud's addresses
   (fetched daily): **warn** (the default) notes a stranger on the event,
   **enforce** refuses it, **off** skips the check. Cloudflare's rule in step 4 is
@@ -820,6 +827,90 @@ webhook: a challenged webhook shows there, and never in MDMLens.
 `curl -i https://hooks.example.org/` and `curl -i -X POST https://hooks.example.org/in/jamf`
 should both answer 403 (blocked by your rule). The first real event from Jamf
 Pro appears in Settings › Event log.
+
+### Sending Jamf events on: routes and destinations
+
+Receiving only stores events (Settings › Event log). To send them anywhere, add
+**destinations** (where messages go) and **routes** (which events, what the
+message says, which destinations). Both are in Settings › Webhooks and alerts.
+Only the Owner can change them; Administrators and Auditors can read them, and
+see only the events of their own sites in the Event log.
+
+**Before you start**
+
+- The **encryption key** must be set up (webhook addresses and tokens are saved
+  encrypted, bound to their destination).
+- **Settings › Alert delivery › Dashboard address** gives every message its
+  "Open in MDMLens" link; the **time zone** there is used for times in messages.
+- Email destinations use the mail server set up in Alert delivery.
+
+**Destinations** (Settings › Destinations › Add destination). After adding one,
+press **Send test**.
+
+| Kind | What to enter | Where to get it |
+|---|---|---|
+| Email | Addresses, comma-separated | Uses the SMTP server in Alert delivery |
+| Slack | Webhook address (`https://hooks.slack.com/services/…`) | Slack: Apps › Incoming Webhooks › Add to Slack › pick the channel. Any Slack-compatible webhook works (Mattermost, Rocket.Chat) |
+| Microsoft Teams | Workflows webhook address | Teams: the channel's ⋯ › Workflows › "Send webhook alerts to a channel" (the old Office 365 connectors are retired) |
+| Discord | Webhook address (`https://discord.com/api/webhooks/…`) | Channel settings › Integrations › Webhooks › New Webhook › Copy URL |
+| ntfy | Server, topic, access token (if the topic is protected) | Your ntfy server; see below |
+| HTTP | Address, optional header name and value | Any service that takes a JSON POST: `{ title, body, importance, links, event }` |
+
+**A destination on your own network** (a self-hosted ntfy, an internal help
+desk): MDMLens refuses to send to the server itself or the local network, so a
+setting can't be used to reach services inside it. List the host under
+Settings › Destinations › **Destinations on your network** (for example
+`ntfy.lan` or `10.0.0.20`). Plain `http://` is accepted only for listed hosts.
+
+**ntfy, self-hosted**
+
+1. On your ntfy server, protect the topic and make a token for MDMLens:
+   `ntfy user add mdmlens`, `ntfy access mdmlens mdm-oncall write-only`,
+   `ntfy token add mdmlens` (copy the `tk_…` token).
+2. In MDMLens add an ntfy destination: server `https://ntfy.example.org` (or the
+   internal address), topic `mdm-oncall`, the token. List the host under
+   Destinations on your network if it is internal. Send a test.
+3. On each phone, in the ntfy app, add the server and subscribe to the topic
+   (with a reader account if the topic is protected).
+4. iPhones: the ntfy app is woken through ntfy.sh's push service (set
+   `upstream-base-url: "https://ntfy.sh"` on your server) and then fetches the
+   message from your server, so the phone must be able to reach your server, on
+   your network or through a VPN. Away from both, the phone gets nothing.
+
+High-importance messages ring on ntfy (priority 4), add `@here` in Slack (can be
+turned off per destination) and show the title in red in Teams.
+
+**Routes** (Settings › Routes › New route):
+
+1. **When**: one or more event types (or every event), and conditions: the
+   result (success or failure), the device's site, kind or compliance as MDMLens
+   knows them, the device name or serial number, policy ID, smart group name,
+   patch title, command, or whether it came from a Jamf Cloud address. "All" or
+   "any" of them. The count of matching events in the last 7 days updates as you
+   edit.
+2. **Message**: a title and a body in [Liquid](https://liquidjs.com). Leave both
+   empty for the standard message. The preview uses the latest matching event.
+   Fields: `event.label`, `event.time`, `device.name`, `device.site`,
+   `device.model`, `device.os`, `device.compliance`, `device.link`,
+   `device.jamf_link`, `policy.id`, `group.name`, `patch.title` and more (Insert a
+   field); everything Jamf Pro sent is under `jamf`, e.g. `{{ jamf.event.policyId }}`.
+   Times: `{{ event.time | date: "%b %-d, %-I:%M %p" }}`.
+3. **Send to**: the destinations, the importance, and **At most** N messages per
+   M minutes, per device or for the whole route (so a policy failing in a loop
+   sends once).
+
+Every route that matches an event sends its own message. An event no route
+matches is kept in the Event log and sent nowhere.
+
+**When a message can't be sent.** No answer, a 408, 429 or 5xx is tried again
+after 1, 5, 15, 60 and 240 minutes (a `Retry-After` is honoured); anything else
+(a 404 for a deleted webhook, a refused address) stops at once. Failed messages
+show in the Event log under **Problems**, on the destination, and on Home under
+Needs attention; **Send again** on the event or the message queues it again.
+**Pause** on a destination holds its messages until it is turned back on.
+
+**What is kept.** Check-ins, inventory and push events 3 days; every other event
+30 days, with the messages sent for it. Each device page shows its recent events.
 
 ### Locked out
 
@@ -903,6 +994,7 @@ Pro appears in Settings › Event log.
 mdmlens/
 ├── server.js            ← Express server: Jamf access, caching, API, reports
 ├── lib/                 ← accounts, two-step sign-in, access history, notifications, share links, API tokens, mobile records
+│   └── relay/           ← Jamf webhooks: intake, store (relay.db), routes, templates, destinations, sending
 ├── public/
 │   ├── v2/              ← the page, served at / (see public/v2/README.md)
 │   ├── shared/          ← fleet.js (every calculation) and the Apple product table

@@ -30,6 +30,18 @@ All notable changes to MDMLens are listed here. Versions follow
   checked against Jamf Cloud's published addresses, fetched daily (warn, enforce
   or off), with a log line when that list changes. Frequent events such as
   check-ins are kept 3 days, others 30.
+- **Routes and destinations for Jamf events.** A route picks events (by type,
+  result, site, compliance, device, policy, smart group, patch title and more),
+  writes a message (Liquid, with a live preview and a count of the week's
+  matches) and sends it to destinations: email, Slack, Microsoft Teams, Discord,
+  ntfy or any HTTP address. "At most N per M minutes" per device or per route;
+  normal or high importance. Messages that can't be sent are tried again after
+  1, 5, 15, 60 and 240 minutes; a destination can be paused and its messages
+  held. Destinations on the local network must be listed first.
+- **Settings › Webhooks and alerts**: Jamf webhooks (on/off, keys, Jamf Cloud's
+  addresses), Event log (filters, each event with what Jamf Pro sent and every
+  message, Send again), Routes and Destinations (Send test). Home lists Jamf
+  messages that failed under Needs attention; device pages show recent Jamf events.
 
 ### Changed
 - **Compliance device lists** sit right under the figures and can be narrowed:

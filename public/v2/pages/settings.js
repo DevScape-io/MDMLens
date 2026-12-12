@@ -27,6 +27,7 @@ import { useAdminCss, field, checkbox, whenText, sitesText, listText, aOrAn, nex
 import { notificationsCard } from './settings-notify.js';
 import { shareLinksCard } from './settings-share.js';
 import { apiTokensCard } from './settings-tokens.js';
+import { webhooksCard, eventsCard, routesCard, destinationsCard } from './settings-relay.js';
 
 export default { render };
 
@@ -65,7 +66,11 @@ const SECTIONS = [
     { id: 'compliance', label: 'Compliance baseline', need: 'readSettings', ro: true, words: 'requirements required apps running profile extension attribute crowdstrike', cards: S => [requirementsCard(S)] },
     { id: 'roles', label: 'Device roles', need: 'readSettings', ro: true, words: 'jamf setup roles extension attribute', cards: S => [rolesCard(S)] },
   ] },
-  { group: 'Alerts and reports', items: [
+  { group: 'Webhooks and alerts', items: [
+    { id: 'webhooks', label: 'Jamf webhooks', need: 'readSettings', words: 'jamf pro webhook relay key cloudflare events receive', cards: S => [webhooksCard(S)] },
+    { id: 'events', label: 'Event log', need: 'readSettings', words: 'jamf webhook events log history delivered failed', cards: S => [eventsCard(S)] },
+    { id: 'routes', label: 'Routes', need: 'readSettings', words: 'route rules jamf events template liquid message', cards: S => [routesCard(S)] },
+    { id: 'destinations', label: 'Destinations', need: 'readSettings', words: 'slack teams discord ntfy email http webhook push phone', cards: S => [destinationsCard(S)] },
     { id: 'alerts', label: 'Alert delivery', need: 'readSettings', ro: true, words: 'notifications notices email smtp chat webhook teams slack', cards: S => [notificationsCard(S, { part: 'delivery' })] },
     { id: 'schedules', label: 'Scheduled reports', need: 'readSettings', ro: true, words: 'email pdf weekly monthly schedule', cards: S => [notificationsCard(S, { part: 'schedules' })] },
   ] },
@@ -150,7 +155,8 @@ async function render(ctx) {
     return ui.node;
   }
 
-  const sig = [ctx.bp, me.username, JSON.stringify(state.status?.can), JSON.stringify(me.sites)].join('|');
+  // The query is part of it: a route's editor (?route=) and an event (?event=) are drawn from it.
+  const sig = [ctx.bp, me.username, JSON.stringify(state.status?.can), JSON.stringify(me.sites), JSON.stringify(ctx.query || {})].join('|');
   // Drawn again because the status was re-read, Refresh finished or the site picker moved:
   // what is on screen (and being typed) stays; only what depends on the fleet is brought up to date.
   if (ui.node && ui.node.isConnected && ui.sig === sig) { ui.tick?.(); return null; }

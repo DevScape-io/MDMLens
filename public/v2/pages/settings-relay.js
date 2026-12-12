@@ -1,0 +1,724 @@
+/* Settings → Webhooks and alerts: Jamf webhooks, Event log, Routes, Destinations.
+
+   Jamf Pro sends webhooks to POST /in/jamf; each is stored, matched against the
+   routes, and sent to their destinations (lib/relay/). These cards read and
+   change that through /api/admin/relay…:
+     GET/PUT  /api/admin/relay                 on/off, address check, public address, allowed local hosts
+     POST/DEL /api/admin/relay/keys[/:id]      the key Jamf Pro sends (shown once)
+     GET      /api/admin/relay/events[/:id]    the event log (limited to the reader's sites)
+     …/routes, …/routes/preview, …/routes/:id/test
+     …/destinations, …/destinations/:id/test
+   Accounts that can('readSettings') see them; only can('configure') changes
+   anything. The server decides every request again. */
+import { h, chip, busy, toast, message, modal, confirmDialog, setChildren, pagerBar, icon } from '../ui.js';
+import { api } from '../api.js';
+import { can } from '../state.js';
+import { fleet } from '../fleet.js';
+import { fmt, plural } from '../format.js';
+import { href } from '../pages.js';
+import { field, checkbox, whenText, copyButton } from './admin-common.js';
+
+const CSS = `
+.mdm .rl-pre { margin: 0; padding: 12px 14px; background: var(--surface-2); border-radius: 8px; overflow: auto; max-height: 340px; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; white-space: pre; }
+.mdm .rl-msg { border: var(--bw) solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mdm .rl-msg-title { font-weight: 600; overflow-wrap: anywhere; }
+.mdm .rl-msg-body { white-space: pre-wrap; color: var(--text-2); overflow-wrap: anywhere; }
+.mdm .rl-cond { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 8px; align-items: center; }
+.mdm .rl-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.mdm .rl-step { display: flex; flex-direction: column; gap: 14px; padding-top: 18px; border-top: var(--bw) solid var(--border); }
+.mdm .rl-step:first-of-type { border-top: 0; padding-top: 0; }
+.mdm .rl-step-h { display: flex; align-items: center; gap: 10px; }
+.mdm .rl-num { width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); display: inline-grid; place-items: center; font-size: 13px; font-weight: 600; flex: none; }
+.mdm .rl-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 24px 14px; }
+.mdm .rl-types { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.mdm .rl-type { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; min-height: 60px; text-align: left; height: auto; }
+.mdm .rl-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; align-items: baseline; }
+.mdm .rl-kv > :nth-child(odd) { color: var(--text-3); }
+.mdm .rl-key { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; padding: 10px 12px; background: var(--surface-2); border-radius: 8px; overflow-wrap: anywhere; user-select: all; }
+.mdm .h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.mdm .rl-click { cursor: pointer; }
+.mdm .rl-click:hover { background: var(--surface-2); }
+.mdm .rl-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 899.98px) { .mdm .rl-split { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 599.98px) {
+  .mdm .rl-cond { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .mdm .rl-cond > :nth-child(3) { grid-column: 1 / 2; }
+  .mdm .rl-tabs { padding: 0 16px 12px; }
+}`;
+function useCss() {
+  if (document.getElementById('relay-pages-css')) return;
+  document.head.append(h('style', { id: 'relay-pages-css' }, CSS));
+}
+
+const quiet = err => err && (err.signInRequired || err.mustChangePassword);
+const sectionHref = (id, query) => href('settings', id) + (query ? `?${query}` : '');
+const label = (type, outcome) => fleet.jamfEventLabel(type, outcome);
+const STATUS = {
+  new: ['Received', ''], unrouted: ['Not routed', ''], queued: ['Sending', ''], delivered: ['Delivered', 'ok'],
+  retrying: ['Retrying', 'warn'], failed: ['Failed', 'bad'], held: ['Held', 'warn'], cancelled: ['Cancelled', ''],
+};
+const statusChip = s => chip(...(STATUS[s] || [s, '']));
+const pad = phone => (phone ? '0 16px 16px' : '0 24px 20px');
+const head = (id, title, sub, ...right) => h('div', { class: 'admin-head' },
+  h('div', h('h2', { class: 'h2', id }, title), sub ? h('div', { class: 'sub', style: 'margin-top: 2px' }, sub) : null), right);
+// Shown in every relay section while receiving is off (except on Jamf webhooks itself).
+const offNote = () => message('info', h('span', 'Receiving Jamf webhooks is off. ', h('a', { class: 'link', href: sectionHref('webhooks') }, 'Turn it on in Jamf webhooks'), '.'));
+
+/* ══ Jamf webhooks ═════════════════════════════════════════════ */
+export function webhooksCard(S) {
+  useCss();
+  const box = h('div', { class: 'stack', style: '--gap: 20px' }, h('div', { class: 'card card-pad sub' }, 'Loading…'));
+  const ro = !can('configure'), phone = S.phone;
+  let v = null;
+
+  async function load() {
+    try { v = await api.get('/api/admin/relay'); } catch (err) { if (!quiet(err)) setChildren(box, message('error', `Could not read the webhook settings: ${err.message}`)); return; }
+    draw();
+  }
+  async function put(body, done) {
+    try { v = await api.put('/api/admin/relay', body); if (done) toast(done); } catch (err) { if (!quiet(err)) toast(err.message); }
+    draw();
+  }
+
+  function newKey(button) {
+    busy(button, 'Making…', async () => {
+      let made;
+      try { made = await api.post('/api/admin/relay/keys'); } catch (err) { if (!quiet(err)) toast(err.message); return; }
+      v = made;
+      draw();
+      const json = JSON.stringify({ 'X-MDMLens-Key': made.key });
+      const keyBox = h('div', { class: 'rl-key', dataset: { part: 'new-key' } }, made.key);
+      modal({
+        title: 'Your new key', width: 560,
+        body: h('div', { class: 'stack', style: '--gap: 14px' },
+          message('warn', 'Copy it now: MDMLens keeps only a fingerprint of it, and this is the only time it is shown.'),
+          keyBox,
+          h('div', { class: 'sub' }, 'In Jamf Pro, Settings › Global › Webhooks, for each webhook: Authentication Type ', h('b', 'Header Authentication'), ', with this header:'),
+          h('div', { class: 'rl-key' }, json),
+          made.keys.length > 1 ? h('div', { class: 'label' }, 'Your other keys keep working for 24 hours, so each webhook can be changed over.') : null),
+        actions: close => [copyButton(json, null, 'Copy header'), copyButton(made.key, null, 'Copy key'), h('button', { type: 'button', class: 'btn btn-primary', onclick: () => close() }, 'Done')],
+      });
+    });
+  }
+  async function removeKey(k) {
+    const yes = await confirmDialog({ title: 'Remove this key?', danger: true, confirm: 'Remove key',
+      text: 'Webhooks that still send it are refused at once. Make sure every webhook in Jamf Pro uses a newer key.' });
+    if (!yes) return;
+    try { v = await api.del(`/api/admin/relay/keys/${encodeURIComponent(k.id)}`); toast('Key removed'); } catch (err) { if (!quiet(err)) toast(err.message); }
+    draw();
+  }
+
+  function draw() {
+    const urlText = v.publicUrl ? `${v.publicUrl}${v.path}` : null;
+    const on = h('section', { class: 'card', 'aria-labelledby': 'rl-on-h' },
+      head('rl-on-h', 'Receiving Jamf webhooks', 'Jamf Pro sends events here as they happen. Each is kept, matched against your routes and sent on.',
+        chip(v.on ? 'On' : 'Off', v.on ? 'ok' : '')),
+      h('div', { class: 'stack', style: `--gap: 16px; padding: ${pad(phone)}` },
+        v.enabledByEnv ? message('info', 'Turned on for this server with RELAY=on.') : null,
+        !v.keyReady ? message('warn', h('span', 'No encryption key is set up, so destinations other than email cannot be saved. See SETUP.md, "Encryption key for stored secrets".')) : null,
+        h('div', { class: 'rl-kv' },
+          h('span', 'Webhook URL'), h('span', urlText ? h('span', { class: 'mono', style: 'overflow-wrap: anywhere' }, urlText) : h('span', { class: 'sub' }, `The path is ${v.path}; set the public address below.`)),
+          h('span', 'Header'), h('span', { class: 'mono' }, v.header),
+          h('span', 'Content type'), h('span', 'JSON')),
+        ro ? null : h('div', { class: 'admin-inline' },
+          urlText ? copyButton(urlText, null, 'Copy URL') : null,
+          v.enabledByEnv ? null : h('button', { type: 'button', class: ['btn', !v.enabled && 'btn-primary'], dataset: { act: 'toggle' },
+            onclick: e => busy(e.currentTarget, v.enabled ? 'Turning off…' : 'Turning on…', () => put({ enabled: !v.enabled }, v.enabled ? 'Receiving turned off' : 'Receiving turned on')) },
+          v.enabled ? 'Turn off' : 'Turn on'))));
+
+    const pub = field({ label: 'Public address', value: v.publicUrl, placeholder: 'https://hooks.example.org', disabled: ro, touch: phone, autocomplete: 'off',
+      help: 'The hostname you published through Cloudflare (SETUP.md, "Receiving Jamf webhooks through Cloudflare"). Only for showing the full URL here.' });
+    const addr = h('section', { class: 'card admin-card', 'aria-labelledby': 'rl-pub-h' },
+      h('h2', { class: 'h2', id: 'rl-pub-h' }, 'Where Jamf Pro sends them'),
+      h('div', { class: 'admin-inline', style: 'align-items: flex-end' }, h('div', { style: 'flex: 1 1 280px' }, pub.el),
+        ro ? null : h('button', { type: 'button', class: 'btn', onclick: e => busy(e.currentTarget, 'Saving…', () => put({ publicUrl: pub.input.value }, 'Saved')) }, 'Save')));
+
+    const now = Date.now();
+    const keys = h('section', { class: 'card', 'aria-labelledby': 'rl-keys-h' },
+      head('rl-keys-h', 'Keys', 'Jamf Pro proves itself with this key in the X-MDMLens-Key header. A new key is shown once.',
+        ro ? null : h('button', { type: 'button', class: ['btn', !v.keys.length && 'btn-primary'], dataset: { act: 'new-key' }, onclick: e => newKey(e.currentTarget) }, v.keys.length ? 'Make a new key' : 'Make a key')),
+      v.keys.length ? v.keys.map(k => h('div', { class: 'admin-row', dataset: { key: k.id } },
+        h('div', { class: 'row-main' }, h('div', { style: 'font-weight: 500' }, h('span', { class: 'mono' }, k.id)),
+          h('div', { class: 'label' }, `Made ${whenText(k.createdAt)}`)),
+        k.retiresAt ? chip(`Stops ${whenText(k.retiresAt)}`, 'warn') : chip('In use', 'ok'),
+        ro ? null : h('button', { type: 'button', class: ['btn btn-danger', phone && 'btn-touch'], 'aria-label': `Remove key ${k.id}`, onclick: () => removeKey(k) }, 'Remove')))
+        : h('div', { class: 'sub', style: `padding: ${pad(phone)}` }, 'No key yet. Make one before pointing Jamf Pro here: without it every webhook is refused.'));
+
+    const ips = v.jamfIps || {};
+    const changedLately = ips.changedAt && now - ips.changedAt < 30 * 86400000 && ips.lastChange;
+    const check = field({ label: 'Address check', tag: 'select', disabled: ro, touch: phone,
+      help: 'Cloudflare\'s rule is the real fence; this catches a rule that was changed or removed.',
+      children: [['warn', 'Warn: note a stranger on the event'], ['enforce', 'Enforce: refuse a stranger'], ['off', 'Off']].map(([k, t]) => h('option', { value: k, selected: v.ipCheck === k }, t)) });
+    check.input.onchange = () => put({ ipCheck: check.input.value }, 'Saved');
+    const region = field({ label: 'Jamf Cloud region', tag: 'select', disabled: ro, touch: phone,
+      help: 'Where your Jamf Pro is hosted, as Jamf names it in its list.',
+      children: [...(ips.regions || []), 'any'].map(r => h('option', { value: r, selected: ips.region === r }, r === 'any' ? 'Any region' : r)) });
+    region.input.onchange = () => put({ jamfRegion: region.input.value }, 'Saved');
+    const lists = h('section', { class: 'card admin-card', 'aria-labelledby': 'rl-ips-h' },
+      h('div', { class: 'admin-inline' }, h('h2', { class: 'h2', id: 'rl-ips-h', style: 'flex: 1 1 auto' }, "Jamf Cloud's addresses"),
+        ro ? null : h('button', { type: 'button', class: 'btn', onclick: e => busy(e.currentTarget, 'Checking…', async () => {
+          try { const r = await api.post('/api/admin/relay/jamf-ips/refresh'); v = r; toast(r.changed ? 'The list changed: update the Cloudflare rule' : 'The list is unchanged'); }
+          catch (err) { if (!quiet(err)) toast(err.message); }
+          draw();
+        }) }, 'Check now')),
+      changedLately ? message('warn', h('span', `Jamf changed its list ${whenText(ips.changedAt)}: ${ips.lastChange.added.length} added (${ips.lastChange.added.join(', ') || 'none'}), ${ips.lastChange.removed.length} removed (${ips.lastChange.removed.join(', ') || 'none'}). Update the Cloudflare rule to match.`)) : null,
+      ips.lastError ? message('warn', `The last check failed ${whenText(ips.lastError.at)}: ${ips.lastError.message}`) : null,
+      h('div', { class: 'admin-pair' }, check.el, region.el),
+      h('div', { class: 'label' }, `${fmt(ips.count || 0)} ${plural(ips.count || 0, 'address', 'addresses')} · Jamf's list of ${ips.publishDate || 'unknown date'} · ${ips.fetchedAt ? `checked ${whenText(ips.fetchedAt)}` : 'the copy that came with MDMLens'}`),
+      h('details', h('summary', { class: 'link' }, 'Show the addresses'), h('div', { class: 'rl-pre', style: 'margin-top: 8px' }, (ips.prefixes || []).join('\n'))));
+
+    const st = v.intake || {}, counts = v.counts;
+    const byType = counts && Array.isArray(counts.byType) ? counts.byType.slice(0, 8) : [];
+    const recent = h('section', { class: 'card', 'aria-labelledby': 'rl-recent-h' },
+      head('rl-recent-h', 'Last 24 hours', st.lastAt ? `Last webhook ${whenText(st.lastAt)}` : 'Nothing received since MDMLens started.',
+        h('a', { class: 'btn', href: sectionHref('events') }, 'Open the event log')),
+      h('div', { style: `padding: ${pad(phone)}` }, h('div', { class: 'rl-kv' },
+        h('span', 'Since the server started'), h('span', `${fmt(st.accepted || 0)} accepted · ${fmt(st.refusedKey || 0)} wrong key · ${fmt(st.refusedAddress || 0)} refused address · ${fmt(st.notFromJamf || 0)} not from a Jamf address · ${fmt(st.unreadable || 0)} unreadable`),
+        st.lastRefusal ? h('span', 'Last refused') : null, st.lastRefusal ? h('span', `${whenText(st.lastRefusal.at)} · ${st.lastRefusal.status} (${st.lastRefusal.why})${st.lastRefusal.ip ? ` from ${st.lastRefusal.ip}` : ''}`) : null)),
+      byType.length ? h('div', { class: 'scroll-x' }, h('table', { class: 'tbl' },
+        h('thead', h('tr', h('th', { scope: 'col', class: 'admin-first' }, 'Event'), h('th', { scope: 'col', class: 'r' }, 'Received'), h('th', { scope: 'col', class: 'admin-last' }, 'Last'))),
+        h('tbody', byType.map(t => h('tr', h('td', { class: 'admin-first' }, label(t.type), h('div', { class: 'label mono' }, t.type)), h('td', { class: 'r' }, fmt(t.count)), h('td', { class: 'admin-last' }, whenText(t.last)))))))
+        : null);
+
+    setChildren(box, on, addr, keys, lists, v.on || counts ? recent : null);
+  }
+  load();
+  return box;
+}
+
+/* ══ Event log ═════════════════════════════════════════════════ */
+const RANGES = [['24h', 'Last 24 hours', 86400000], ['7d', 'Last 7 days', 7 * 86400000], ['30d', 'Last 30 days', 30 * 86400000]];
+const TABS = [['', 'All'], ['problems', 'Problems'], ['delivered', 'Delivered'], ['unrouted', 'Not routed']];
+
+export function eventsCard(S) {
+  useCss();
+  const ui = (S.ctx.keep.relayEvents ||= { tab: '', range: '7d', q: '', type: '', page: 0, live: true });
+  if (S.ctx.query.status && TABS.some(t => t[0] === S.ctx.query.status)) { ui.tab = S.ctx.query.status; ui.range = '24h'; ui.page = 0; }
+  const phone = S.phone, per = 25;
+  const box = h('section', { class: 'card', 'aria-labelledby': 'rl-ev-h' });
+  const body = h('div');
+  const tabsBox = h('div', { class: 'rl-tabs', role: 'group', 'aria-label': 'Show' });
+  let data = null, timer = null, openId = null;
+
+  const search = h('input', { type: 'search', class: ['field', phone && 'btn-touch admin-touch'], placeholder: 'Device, serial, event or ID', 'aria-label': 'Search events', value: ui.q,
+    oninput: () => { clearTimeout(search.t); search.t = setTimeout(() => { ui.q = search.value.trim(); ui.page = 0; load(); }, 300); } });
+  const range = h('select', { class: ['field', phone && 'btn-touch admin-touch'], 'aria-label': 'Time', onchange: () => { ui.range = range.value; ui.page = 0; load(); } },
+    RANGES.map(([k, t]) => h('option', { value: k, selected: ui.range === k }, t)));
+  const typeSel = h('select', { class: ['field', phone && 'btn-touch admin-touch'], 'aria-label': 'Event type', onchange: () => { ui.type = typeSel.value; ui.page = 0; load(); } });
+  const liveBtn = h('button', { type: 'button', class: 'btn', 'aria-pressed': String(ui.live), onclick: () => { ui.live = !ui.live; liveBtn.setAttribute('aria-pressed', String(ui.live)); liveBtn.textContent = ui.live ? 'Pause' : 'Resume'; } }, ui.live ? 'Pause' : 'Resume');
+
+  async function load() {
+    const since = Date.now() - RANGES.find(r => r[0] === ui.range)[2];
+    const qs = new URLSearchParams({ since: String(since), limit: String(per), offset: String(ui.page * per) });
+    if (ui.tab) qs.set('status', ui.tab);
+    if (ui.q) qs.set('q', ui.q);
+    if (ui.type) qs.set('type', ui.type);
+    try { data = await api.get(`/api/admin/relay/events?${qs}`); } catch (err) {
+      if (!quiet(err)) setChildren(body, h('div', { style: 'padding: 0 24px 20px' }, message('error', `The event log could not be read: ${err.message}`)));
+      return;
+    }
+    draw();
+  }
+
+  function draw() {
+    const c = data.counts;
+    setChildren(tabsBox, TABS.map(([k, t]) => {
+      const n = !c ? null : k === '' ? c.total : k === 'problems' ? (c.byStatus.failed || 0) + (c.byStatus.retrying || 0) + (c.byStatus.held || 0) : (c.byStatus[k] || 0);
+      return h('button', { type: 'button', class: ['pill', phone && 'pill-touch'], 'aria-pressed': String(ui.tab === k), dataset: { tab: k || 'all' },
+        onclick: () => { ui.tab = k; ui.page = 0; load(); } }, t, n !== null && ui.range === '24h' ? h('b', fmt(n)) : null);
+    }));
+    if (typeSel.options.length <= 1) {
+      const types = Object.keys(fleet.JAMF_EVENT_LABELS).filter(t => t !== 'MDMLensAlert').sort((a, b) => label(a).localeCompare(label(b)));
+      setChildren(typeSel, h('option', { value: '' }, 'Every event'), types.map(t => h('option', { value: t, selected: ui.type === t }, label(t))));
+    }
+    const rows = data.rows;
+    // "Failed policies: Help desk, IT Ops" per route; a destination that failed is marked.
+    const sentTo = e => {
+      if (!e.deliveries.length) return e.normalized?.limitedBy ? "Held back by a route's limit" : '—';
+      const byRoute = new Map();
+      for (const d of e.deliveries) {
+        const r = d.routeName || 'Route removed';
+        if (!byRoute.has(r)) byRoute.set(r, []);
+        byRoute.get(r).push(h('span', { class: d.status === 'failed' ? 'admin-bad' : null }, `${d.destinationName || 'removed'}${d.status === 'failed' ? ' (failed)' : d.status === 'retrying' ? ' (retrying)' : ''}`));
+      }
+      return [...byRoute].map(([r, ds]) => h('div', h('span', { style: 'color: var(--text)' }, `${r}: `), ds.flatMap((x, i) => (i ? [', ', x] : [x]))));
+    };
+    const site = e => e.normalized?.known?.site || (e.normalized?.known?.inMDMLens === false ? 'Not in MDMLens' : '');
+    const list = !rows.length ? h('div', { class: 'sub', style: `padding: ${pad(phone)}` }, ui.q || ui.tab || ui.type ? 'No event matches.' : 'No events in this time.')
+      : phone ? rows.map(e => h('button', { type: 'button', class: 'admin-row', dataset: { event: e.publicId }, onclick: () => openEvent(e.publicId) },
+        h('div', { class: 'row-main' }, h('div', { style: 'font-weight: 500' }, `${label(e.type, e.outcome)}${e.subject ? ` · ${e.subject}` : ''}`),
+          h('div', { class: 'label' }, `${whenText(e.receivedAt)}${site(e) ? ` · ${site(e)}` : ''}`)), statusChip(e.status)))
+      : h('div', { class: 'scroll-x' }, h('table', { class: ['tbl', S.tablet && 'tight'], id: 'relay-events' },
+        h('thead', h('tr', ['Time', 'Event', 'Device or subject', 'Site', 'Sent to', 'Status'].map((t, i) => h('th', { scope: 'col', class: i === 0 ? 'admin-first' : i === 5 ? 'admin-last' : null }, t)))),
+        h('tbody', rows.map(e => h('tr', { class: 'rl-click', dataset: { event: e.publicId }, tabindex: '0', onclick: () => openEvent(e.publicId), onkeydown: k => { if (k.key === 'Enter') openEvent(e.publicId); } },
+          h('td', { class: 'admin-first', style: 'white-space: nowrap' }, whenText(e.receivedAt)),
+          h('td', { style: 'min-width: 140px', title: e.type }, label(e.type, e.outcome)),
+          h('td', { class: 'admin-wrap' }, e.subject || '—', e.serial && e.serial !== e.subject ? h('div', { class: 'label mono' }, e.serial) : null),
+          h('td', { style: 'white-space: nowrap' }, site(e) || '—'),
+          h('td', { class: 'label', style: 'min-width: 180px' }, sentTo(e)),
+          h('td', { class: 'admin-last' }, statusChip(e.status)))))));
+    setChildren(body, list, h('div', { style: phone ? 'padding: 0 16px 16px' : 'padding: 0 24px 16px' },
+      pagerBar({ page: ui.page, per, total: data.total, noun: ['event', 'events'], touch: phone, move: by => { ui.page += by; load(); } })));
+  }
+
+  async function openEvent(id) {
+    openId = id;
+    let e;
+    try { e = await api.get(`/api/admin/relay/events/${encodeURIComponent(id)}`); } catch (err) { if (!quiet(err)) toast(err.message); openId = null; return; }
+    const k = e.normalized?.known || {}, n = e.normalized || {};
+    let pretty = e.raw;
+    try { pretty = JSON.stringify(JSON.parse(e.raw), null, 2); } catch { /* as sent */ }
+    const devHref = k.inMDMLens && k.jamfId ? `#/${k.kind === 'mobile' ? 'mobile' : 'computers'}/${encodeURIComponent(k.jamfId)}` : null;
+    const details = [
+      ['Event', h('span', h('span', label(e.type, e.outcome)), ' ', h('span', { class: 'label mono' }, e.type))],
+      ['Received', `${whenText(e.receivedAt)}${e.eventTime && Math.abs(e.eventTime - e.receivedAt) > 60000 ? ` (Jamf says ${whenText(e.eventTime)})` : ''}`],
+      ['ID', h('span', { class: 'mono' }, e.publicId)],
+      e.subject ? ['Subject', e.subject] : null,
+      e.serial ? ['Serial number', h('span', { class: 'mono' }, e.serial)] : null,
+      n.policy?.id ? ['Policy ID', n.policy.id] : null,
+      n.command ? ['Command', n.command] : null,
+      n.group?.name ? ['Smart group', `${n.group.name} · ${n.group.added?.length || 0} added, ${n.group.removed?.length || 0} removed`] : null,
+      n.patch?.title || n.patch?.policyName ? ['Patch', [n.patch.title || n.patch.policyName, n.patch.latestVersion].filter(Boolean).join(' ')] : null,
+      k.inMDMLens ? ['From MDMLens', [k.site, k.model, k.osVersion, k.user].filter(Boolean).join(' · ')] : k.inMDMLens === false ? ['From MDMLens', 'Not in the stored fleet'] : null,
+      k.compliance ? ['Compliance', { failing: 'Not compliant', unknown: "Can't be judged", compliant: 'Compliant', none: 'No requirement applies' }[k.compliance] || k.compliance] : null,
+      n.via ? ['Sent from', `${n.via.ip}${n.via.fromJamf === true ? ' · a Jamf Cloud address' : n.via.fromJamf === false ? ' · not a Jamf Cloud address' : ''}`] : null,
+    ].filter(Boolean);
+    const resendOne = d => h('button', { type: 'button', class: 'btn', onclick: ev => busy(ev.currentTarget, 'Sending…', async () => {
+      try { await api.post(`/api/admin/relay/deliveries/${d.id}/resend`); toast('Sent again'); dlg.close(); load(); } catch (err) { if (!quiet(err)) toast(err.message); }
+    }) }, 'Send again');
+    const msgs = e.deliveries.length ? h('div', { class: 'scroll-x' }, h('table', { class: 'tbl tight' },
+      h('thead', h('tr', ['Route', 'Destination', 'Status', 'Last answer', ''].map(t => h('th', { scope: 'col' }, t)))),
+      h('tbody', e.deliveries.map(d => h('tr',
+        h('td', d.routeName || 'Route removed'), h('td', d.destinationName || 'Removed'), h('td', statusChip(d.status)),
+        h('td', { class: 'admin-wrap label' }, [String(d.lastError || '').startsWith(String(d.lastStatus)) ? null : d.lastStatus, d.lastError, `${d.attempts} ${plural(d.attempts, 'try', 'tries')}`,
+          d.status === 'retrying' && d.nextAttemptAt ? `next ${whenText(d.nextAttemptAt)}` : null].filter(x => x !== null && x !== undefined && x !== '').join(' · ')),
+        h('td', can('configure') && (d.status === 'failed' || d.status === 'cancelled') ? resendOne(d) : null))))))
+      : h('div', { class: 'sub' }, n.limitedBy ? "Held back by a route's limit (at most N per period)." : 'No route matched this event, so it was sent nowhere.');
+    const dlg = modal({
+      title: `${label(e.type, e.outcome)}${e.subject ? `: ${e.subject}` : ''}`, sub: h('span', statusChip(e.status)), width: 760,
+      body: h('div', { class: 'stack', style: '--gap: 18px' },
+        h('div', { class: 'rl-kv' }, details.flatMap(([a, b]) => [h('span', a), h('span', { class: 'admin-wrap' }, b)])),
+        h('div', { class: 'stack', style: '--gap: 8px' }, h('h3', { class: 'h3' }, 'Messages sent'), msgs),
+        h('div', { class: 'stack', style: '--gap: 8px' }, h('div', { class: 'admin-inline' }, h('h3', { class: 'h3', style: 'flex: 1 1 auto' }, 'What Jamf Pro sent'), copyButton(pretty, null, 'Copy JSON')),
+          h('pre', { class: 'rl-pre' }, pretty))),
+      actions: close => [
+        devHref ? h('a', { class: 'btn', href: devHref, onclick: () => close() }, 'Open device') : null,
+        can('configure') ? h('button', { type: 'button', class: 'btn', onclick: ev => busy(ev.currentTarget, 'Sending…', async () => {
+          try { const r = await api.post(`/api/admin/relay/events/${encodeURIComponent(e.publicId)}/resend`); toast(r.requeued ? `Sending ${r.requeued} ${plural(r.requeued, 'message')} again` : r.routed?.deliveries ? 'Routed again' : 'Still no route matches'); close(); load(); }
+          catch (err) { if (!quiet(err)) toast(err.message); }
+        }) }, 'Send again') : null,
+        h('button', { type: 'button', class: 'btn btn-primary', onclick: () => close() }, 'Close'),
+      ],
+      onClose: () => { openId = null; },
+    });
+  }
+
+  setChildren(box,
+    head('rl-ev-h', 'Event log', 'Every event received in the last 30 days (3 for check-ins and inventory) and what happened to it. New events appear at the top.',
+      h('span', { class: 'admin-inline' }, liveBtn)),
+    h('div', { class: 'admin-filters' }, h('div', { class: 'admin-wide', style: 'flex: 1 1 240px' }, search), h('div', range), h('div', typeSel)),
+    tabsBox, body);
+  // New events while the page is open: every 15 s on the first page, unless paused or a detail is open.
+  timer = setInterval(() => {
+    if (!box.isConnected) { clearInterval(timer); return; }
+    if (ui.live && ui.page === 0 && !openId && document.visibilityState === 'visible') load();
+  }, 15000);
+  load();
+  if (S.ctx.query.event) openEvent(S.ctx.query.event);
+  return box;
+}
+
+/* ══ Routes ════════════════════════════════════════════════════ */
+export function routesCard(S) {
+  useCss();
+  const asked = S.ctx.query.route;
+  const box = h('div', { class: 'stack', style: '--gap: 20px' }, h('div', { class: 'card card-pad sub' }, 'Loading…'));
+  (async () => {
+    let v, dv;
+    try { [v, dv] = await Promise.all([api.get('/api/admin/relay/routes'), api.get('/api/admin/relay/destinations')]); } catch (err) {
+      if (!quiet(err)) setChildren(box, message('error', `The routes could not be read: ${err.message}`));
+      return;
+    }
+    if (v.off) return setChildren(box, offNote());
+    if (asked) return setChildren(box, routeEditor(S, v, dv, asked === 'new' ? null : v.routes.find(r => String(r.id) === String(asked))));
+    setChildren(box, routesList(S, v, dv));
+  })();
+  return box;
+}
+
+function conditionWords(c, v) {
+  const f = v.fields[c.field] || { label: c.field };
+  const val = Array.isArray(c.value) ? c.value.join(', ') : c.value;
+  return `${f.label} ${v.ops[c.op] || c.op} ${val}`;
+}
+function routeWhen(r, v) {
+  const ev = r.spec.events.includes('*') ? 'Every event' : r.spec.events.map(t => label(t)).join(', ');
+  const cs = (r.spec.conditions || []).map(c => conditionWords(c, v)).join(r.spec.match === 'any' ? ' or ' : ' · ');
+  return [ev, cs].filter(Boolean);
+}
+
+function routesList(S, v, dv) {
+  const phone = S.phone, ro = !can('configure');
+  const destName = id => { const d = dv.destinations.find(x => x.id === id); return d ? `${d.typeLabel} ${d.name}` : 'Removed'; };
+  const failingDest = id => { const d = dv.destinations.find(x => x.id === id); return d && d.health && d.health.last && d.health.last.status === 'failed'; };
+  const state = r => (!r.enabled ? chip('Paused') : r.destinationIds.some(failingDest) ? chip(`${r.destinationIds.filter(failingDest).length} failing`, 'bad') : !r.destinationIds.length ? chip('No destination', 'warn') : chip('On', 'ok'));
+  const open = r => { location.hash = sectionHref('routes', `route=${r ? r.id : 'new'}`); };
+  const rows = v.routes.length ? (phone
+    ? v.routes.map(r => h('button', { type: 'button', class: 'admin-row', dataset: { route: r.id }, onclick: () => open(r) },
+      h('div', { class: 'row-main' }, h('div', { style: 'font-weight: 500' }, r.name), h('div', { class: 'label' }, routeWhen(r, v).join(' · '))), state(r)))
+    : h('div', { class: 'scroll-x' }, h('table', { class: ['tbl', S.tablet && 'tight'], id: 'relay-routes' },
+      h('thead', h('tr', ['Route', 'When', 'Sends to', 'Sent, 7 days', 'Status'].map((t, i) => h('th', { scope: 'col', class: i === 0 ? 'admin-first' : i === 4 ? 'admin-last' : i === 3 ? 'r' : null }, t)))),
+      h('tbody', v.routes.map(r => h('tr', { class: 'rl-click', dataset: { route: r.id }, tabindex: '0', onclick: () => open(r), onkeydown: e => { if (e.key === 'Enter') open(r); } },
+        h('td', { class: 'admin-first', style: 'font-weight: 500' }, r.name, r.spec.importance === 'high' ? h('div', { class: 'label' }, 'High importance') : null),
+        h('td', { class: 'admin-wrap' }, routeWhen(r, v).map((t, i) => h('div', { class: i ? 'label' : null }, t)),
+          r.spec.limit ? h('div', { class: 'label' }, `At most ${r.spec.limit.count} per ${r.spec.limit.minutes} min${r.spec.limit.per === 'device' ? ' per device' : ''}`) : null),
+        h('td', { class: 'admin-wrap' }, r.destinationIds.length ? r.destinationIds.map(destName).join(', ') : '—'),
+        h('td', { class: 'r' }, fmt(r.week.sent), r.week.failed ? h('div', { class: 'label admin-bad' }, `${fmt(r.week.failed)} failed`) : null),
+        h('td', { class: 'admin-last' }, state(r))))))))
+    : h('div', { class: 'sub', style: `padding: ${pad(phone)}` }, dv.destinations.length ? 'No routes yet. A route picks events and sends them to destinations.' : 'No routes yet. Add a destination first, then a route that sends to it.');
+  return h('section', { class: 'card', 'aria-labelledby': 'rl-routes-h' },
+    head('rl-routes-h', 'Routes', 'A route says which events matter, what the message says and where it goes. Every route that matches an event sends its own message.',
+      ro ? null : h('button', { type: 'button', class: 'btn btn-primary', dataset: { act: 'new-route' }, onclick: () => open(null) }, 'New route')),
+    rows,
+    v.unrouted24h ? h('div', { class: 'label', style: `padding: ${phone ? '12px 16px 16px' : '14px 24px 18px'}` },
+      `${fmt(v.unrouted24h)} ${plural(v.unrouted24h, 'event')} in the last 24 hours matched no route. They are kept in the `, h('a', { class: 'link', href: sectionHref('events') }, 'event log'), ' and sent nowhere.') : null);
+}
+
+function routeEditor(S, v, dv, route) {
+  const phone = S.phone, ro = !can('configure'), touch = phone;
+  const spec = JSON.parse(JSON.stringify(route ? route.spec : { events: [], match: 'all', conditions: [], title: '', body: '', importance: 'normal', limit: null }));
+  const chosen = new Set(route ? route.destinationIds : []);
+  const name = field({ label: 'Name', value: route ? route.name : '', maxlength: 80, placeholder: 'For example: Failed policies', disabled: ro, touch });
+  const err = h('div', { class: 'admin-slot' });
+  let lastFocus = null;
+
+  // ── 1 When ──
+  const evBox = h('div', { class: 'rl-chips' });
+  const addEv = h('select', { class: ['field', touch && 'btn-touch admin-touch'], 'aria-label': 'Add an event', disabled: ro, style: 'max-width: 320px' });
+  function drawEvents() {
+    setChildren(evBox, spec.events.map(t => h('span', { class: 'chip', dataset: { ev: t } }, t === '*' ? 'Every event' : label(t),
+      ro ? null : h('button', { type: 'button', class: 'link link-btn', 'aria-label': `Remove ${t}`, style: 'margin-left: 4px', onclick: () => { spec.events = spec.events.filter(x => x !== t); drawEvents(); preview(); } }, '×'))),
+    spec.events.length ? null : h('span', { class: 'label' }, 'No event chosen yet.'));
+    setChildren(addEv, h('option', { value: '' }, 'Add event…'), h('option', { value: '*' }, 'Every event'),
+      v.eventTypes.filter(t => !spec.events.includes(t)).sort((a, b) => label(a).localeCompare(label(b))).map(t => h('option', { value: t }, `${label(t)} (${t})`)));
+  }
+  addEv.onchange = () => { if (addEv.value) { spec.events = addEv.value === '*' ? ['*'] : [...spec.events.filter(x => x !== '*'), addEv.value]; drawEvents(); preview(); } };
+  const matchSel = h('select', { class: 'field', 'aria-label': 'Match', disabled: ro, style: 'width: auto', onchange: () => { spec.match = matchSel.value; preview(); } },
+    h('option', { value: 'all', selected: spec.match !== 'any' }, 'all'), h('option', { value: 'any', selected: spec.match === 'any' }, 'any'));
+  const condBox = h('div', { class: 'stack', style: '--gap: 8px' });
+  function drawConds() {
+    setChildren(condBox, spec.conditions.map((c, i) => {
+      const f = v.fields[c.field] || {};
+      const fieldSel = h('select', { class: 'field', 'aria-label': 'Field', disabled: ro, onchange: () => { c.field = fieldSel.value; c.value = ''; drawConds(); preview(); } },
+        Object.entries(v.fields).map(([k, x]) => h('option', { value: k, selected: k === c.field }, x.label)));
+      const opSel = h('select', { class: 'field', 'aria-label': 'Comparison', disabled: ro, onchange: () => { c.op = opSel.value; if (/one_of/.test(c.op) && !Array.isArray(c.value)) c.value = c.value ? [c.value] : []; if (!/one_of/.test(c.op) && Array.isArray(c.value)) c.value = c.value[0] || ''; drawConds(); preview(); } },
+        Object.entries(v.ops).filter(([k]) => !f.values || !/contains/.test(k)).map(([k, t]) => h('option', { value: k, selected: k === c.op }, t)));
+      const list = /one_of/.test(c.op);
+      let valueEl;
+      if (c.field === 'site') {
+        const names = S.names || {};
+        const opts = Object.keys(names).concat(['-1']);
+        valueEl = h('select', { class: 'field', 'aria-label': 'Sites', multiple: list, disabled: ro, size: list ? Math.min(5, opts.length) : null,
+          onchange: () => { c.value = list ? [...valueEl.selectedOptions].map(o => o.value) : valueEl.value; preview(); } },
+        list ? null : h('option', { value: '' }, 'Choose a site'),
+        opts.map(k => h('option', { value: k, selected: list ? (c.value || []).includes(k) : c.value === k }, k === '-1' ? 'No site' : names[k] || `Site ${k}`)));
+      } else if (f.values && !list) {
+        valueEl = h('select', { class: 'field', 'aria-label': 'Value', disabled: ro, onchange: () => { c.value = valueEl.value; preview(); } },
+          h('option', { value: '' }, 'Choose'), f.values.map(x => h('option', { value: x, selected: c.value === x }, x)));
+      } else {
+        valueEl = h('input', { class: 'field', 'aria-label': 'Value', disabled: ro, value: Array.isArray(c.value) ? c.value.join(', ') : c.value || '', placeholder: list ? 'Separate with commas' : '',
+          oninput: () => { c.value = list ? valueEl.value.split(',').map(x => x.trim()).filter(Boolean) : valueEl.value; clearTimeout(valueEl.t); valueEl.t = setTimeout(preview, 400); } });
+      }
+      return h('div', { class: 'rl-cond', dataset: { cond: i } }, fieldSel, opSel, valueEl,
+        ro ? h('span') : h('button', { type: 'button', class: 'btn btn-icon', 'aria-label': 'Remove condition', onclick: () => { spec.conditions.splice(i, 1); drawConds(); preview(); } }, icon('close', 16)));
+    }));
+  }
+  const matchCount = h('div', { class: 'label', role: 'status' });
+
+  // ── 2 Message ──
+  const titleF = field({ label: 'Title', value: spec.title, placeholder: v.defaults.title, mono: true, disabled: ro, touch, maxlength: 4000 });
+  const bodyF = field({ label: 'Message', tag: 'textarea', mono: true, disabled: ro, rows: 6, placeholder: v.defaults.body, maxlength: 4000,
+    help: h('span', 'Liquid: ', h('span', { class: 'mono' }, '{{ device.name }}'), ', ', h('span', { class: 'mono' }, '{% if device.site %}…{% endif %}'), '. Leave both empty for the standard message.') });
+  bodyF.input.value = spec.body || '';
+  for (const f of [titleF, bodyF]) {
+    f.input.addEventListener('focus', () => { lastFocus = f.input; });
+    f.input.addEventListener('input', () => { spec.title = titleF.input.value; spec.body = bodyF.input.value; clearTimeout(f.t); f.t = setTimeout(preview, 500); });
+  }
+  const insert = t => {
+    const el = lastFocus || bodyF.input, s = el.selectionStart ?? el.value.length, e = el.selectionEnd ?? el.value.length, add = `{{ ${t} }}`;
+    el.value = el.value.slice(0, s) + add + el.value.slice(e);
+    el.focus(); el.selectionStart = el.selectionEnd = s + add.length;
+    spec.title = titleF.input.value; spec.body = bodyF.input.value; preview();
+  };
+  const inserts = ro ? null : h('details', h('summary', { class: 'link' }, 'Insert a field'),
+    h('div', { class: 'rl-chips', style: 'margin-top: 8px' }, v.templateFields.filter(x => x !== 'jamf').map(t => h('button', { type: 'button', class: 'pill', onmousedown: e => e.preventDefault(), onclick: () => insert(t) }, t)),
+      h('span', { class: 'label' }, 'Everything Jamf Pro sent is in ', h('span', { class: 'mono' }, '{{ jamf.event… }}'), '.')));
+  const previewBox = h('div', { class: 'rl-msg', 'aria-live': 'polite' }, h('span', { class: 'label' }, 'The preview appears once an event matches.'));
+
+  // ── 3 Send to ──
+  const destBox = h('div', { class: 'stack', style: '--gap: 4px' },
+    dv.destinations.length ? dv.destinations.map(d => checkbox(h('span', `${d.typeLabel} · ${d.name}`, h('span', { class: 'label' }, ` ${d.where}`),
+      !d.enabled ? h('span', { class: 'label' }, ' · paused') : d.health?.last?.status === 'failed' ? [' ', chip('Failing', 'bad')] : null),
+    { checked: chosen.has(d.id), disabled: ro, onchange: e => { if (e.target.checked) chosen.add(d.id); else chosen.delete(d.id); } }).el)
+      : h('div', { class: 'sub' }, 'No destinations yet. ', h('a', { class: 'link', href: sectionHref('destinations') }, 'Add one'), ' first.'));
+  const imp = field({ label: 'Importance', tag: 'select', disabled: ro, touch, help: 'High: ntfy rings, Slack adds @here, Teams shows the title in red.',
+    children: [['normal', 'Normal'], ['high', 'High']].map(([k, t]) => h('option', { value: k, selected: spec.importance === k }, t)) });
+  imp.input.onchange = () => { spec.importance = imp.input.value; };
+  const lim = spec.limit || { count: '', minutes: 10, per: 'device' };
+  const limCount = h('input', { class: 'field', type: 'number', min: 1, max: 1000, value: lim.count || '', placeholder: 'Any', 'aria-label': 'At most this many messages', style: 'width: 90px', disabled: ro });
+  const limMin = h('input', { class: 'field', type: 'number', min: 1, max: 10080, value: lim.minutes || 10, 'aria-label': 'Minutes', style: 'width: 90px', disabled: ro });
+  const limPer = h('select', { class: 'field', 'aria-label': 'Counted', style: 'width: auto', disabled: ro },
+    h('option', { value: 'device', selected: lim.per !== 'route' }, 'per device'), h('option', { value: 'route', selected: lim.per === 'route' }, 'for the whole route'));
+  const limit = h('div', h('div', { class: 'field-label' }, 'At most'),
+    h('div', { class: 'admin-inline' }, limCount, h('span', 'per'), limMin, h('span', 'minutes'), limPer),
+    h('div', { class: 'field-help' }, 'So a policy failing in a loop sends once. Leave empty for no limit.'));
+
+  let seq = 0;
+  async function preview() {
+    if (!spec.events.length) { matchCount.textContent = ''; return; }
+    const mine = ++seq;
+    let r;
+    try { r = await api.post('/api/admin/relay/routes/preview', { spec: readSpec() }); } catch (e) {
+      if (mine !== seq || quiet(e)) return;
+      setChildren(previewBox, h('div', { class: 'admin-bad' }, e.message));
+      return;
+    }
+    if (mine !== seq) return;
+    matchCount.textContent = `${fmt(r.matches7d)} ${plural(r.matches7d, 'event')} in the last 7 days would have matched${r.scanned >= 5000 ? ' (of the latest 5,000)' : ''}.`;
+    if (!r.message) return setChildren(previewBox, h('span', { class: 'label' }, 'No event in the last 7 days matches, so there is nothing to preview yet. Send a test once it is saved.'));
+    setChildren(previewBox,
+      h('div', { class: 'label' }, `Preview with the event from ${whenText(r.event.receivedAt)} (${label(r.event.type)}${r.event.subject ? `, ${r.event.subject}` : ''})`),
+      h('div', { class: 'rl-msg-title' }, r.message.importance === 'high' ? '❗ ' : '', r.message.title),
+      r.message.body ? h('div', { class: 'rl-msg-body' }, r.message.body) : null,
+      r.message.links.length ? h('div', { class: 'rl-chips' }, r.message.links.map(l => h('span', { class: 'link' }, l.title))) : null);
+  }
+  function readSpec() {
+    const count = Number(limCount.value);
+    return { ...spec, title: titleF.input.value, body: bodyF.input.value, limit: count ? { count, minutes: Number(limMin.value) || 10, per: limPer.value } : null };
+  }
+
+  async function save(button) {
+    await busy(button, 'Saving…', async () => {
+      const body = { name: name.input.value, enabled: route ? route.enabled : true, spec: readSpec(), destinationIds: [...chosen] };
+      try {
+        const r = route ? await api.put(`/api/admin/relay/routes/${route.id}`, body) : await api.post('/api/admin/relay/routes', body);
+        toast(route ? 'Route saved' : 'Route made');
+        if (!route) location.hash = sectionHref('routes', `route=${r.id}`);
+        else setChildren(err);
+      } catch (e) { if (!quiet(e)) setChildren(err, message('error', e.message)); }
+    });
+  }
+  async function toggle(button) {
+    await busy(button, '…', async () => {
+      try { await api.put(`/api/admin/relay/routes/${route.id}`, { enabled: !route.enabled }); route.enabled = !route.enabled; toast(route.enabled ? 'Route turned on' : 'Route paused'); S.ctx.rerender(); }
+      catch (e) { if (!quiet(e)) toast(e.message); }
+    });
+  }
+  async function test(button) {
+    await busy(button, 'Sending…', async () => {
+      try {
+        const r = await api.post(`/api/admin/relay/routes/${route.id}/test`);
+        if (!r.results.length) return toast('The route has no destination to test.');
+        modal({ title: 'Test sent', body: h('div', { class: 'stack', style: '--gap: 8px' }, r.results.map(x => h('div', { class: 'admin-inline' },
+          chip(x.ok ? 'Sent' : 'Not sent', x.ok ? 'ok' : 'bad'), h('span', { style: 'font-weight: 500' }, x.name), h('span', { class: 'label admin-wrap' }, x.ok ? `${x.status ?? ''} · ${x.ms ?? '?'} ms` : x.error)))),
+        actions: close => h('button', { type: 'button', class: 'btn btn-primary', onclick: () => close() }, 'Done') });
+      } catch (e) { if (!quiet(e)) toast(e.message); }
+    });
+  }
+  async function remove() {
+    if (!await confirmDialog({ title: `Remove "${route.name}"?`, danger: true, confirm: 'Remove route', text: 'Its messages already sent stay in the event log. Events from now on are no longer sent by it.' })) return;
+    try { await api.del(`/api/admin/relay/routes/${route.id}`); toast('Route removed'); location.hash = sectionHref('routes'); } catch (e) { if (!quiet(e)) toast(e.message); }
+  }
+
+  drawEvents(); drawConds();
+  const step = (n, title, ...kids) => h('div', { class: 'rl-step' }, h('div', { class: 'rl-step-h' }, h('span', { class: 'rl-num' }, String(n)), h('h3', { class: 'h3' }, title)), kids);
+  const card = h('section', { class: 'card admin-card', 'aria-labelledby': 'rl-route-h' },
+    h('div', { class: 'admin-inline' },
+      h('div', { style: 'flex: 1 1 260px; min-width: 0' },
+        h('div', { class: 'label' }, h('a', { class: 'link', href: sectionHref('routes') }, 'Routes'), ' / ', route ? route.name : 'New route'),
+        h('h2', { class: 'h2', id: 'rl-route-h', style: 'margin-top: 4px' }, route ? route.name : 'New route', ' ', route ? chip(route.enabled ? 'On' : 'Paused', route.enabled ? 'ok' : '') : null)),
+      ro || !route ? null : h('button', { type: 'button', class: 'btn', onclick: e => test(e.currentTarget) }, 'Send a test'),
+      ro || !route ? null : h('button', { type: 'button', class: 'btn', onclick: e => toggle(e.currentTarget) }, route.enabled ? 'Pause' : 'Turn on'),
+      ro ? null : h('button', { type: 'button', class: 'btn btn-primary', dataset: { act: 'save-route' }, onclick: e => save(e.currentTarget) }, route ? 'Save route' : 'Make route')),
+    err,
+    name.el,
+    step(1, 'When',
+      h('div', h('div', { class: 'field-label' }, 'Events'), evBox, ro ? null : h('div', { style: 'margin-top: 8px' }, addEv)),
+      h('div', { class: 'admin-inline' }, h('span', 'Only when'), matchSel, h('span', 'of these are true')),
+      condBox,
+      ro ? null : h('div', h('button', { type: 'button', class: 'btn', onclick: () => { spec.conditions.push({ field: 'outcome', op: 'is', value: 'failure' }); drawConds(); preview(); } }, 'Add condition')),
+      matchCount),
+    step(2, 'Message', h('div', { class: 'rl-split' },
+      h('div', { class: 'stack', style: '--gap: 12px' }, titleF.el, bodyF.el, inserts,
+        ro ? null : h('div', h('button', { type: 'button', class: 'link link-btn', onclick: () => { titleF.input.value = ''; bodyF.input.value = ''; spec.title = ''; spec.body = ''; preview(); } }, 'Use the standard message'))),
+      h('div', { class: 'stack', style: '--gap: 8px' }, h('div', { class: 'field-label' }, 'Preview'), previewBox))),
+    step(3, 'Send to', destBox, h('div', { class: 'admin-pair' }, imp.el, limit)),
+    route ? h('div', { class: 'rl-step' }, ro ? null : h('div', h('button', { type: 'button', class: 'btn btn-danger', onclick: remove }, 'Remove route')),
+      h('div', { class: 'label' }, `Last 7 days: ${fmt(route.week.sent)} sent${route.week.failed ? `, ${fmt(route.week.failed)} failed` : ''}${route.week.waiting ? `, ${fmt(route.week.waiting)} waiting` : ''}.`)) : null);
+  preview();
+  return card;
+}
+
+/* ══ Destinations ══════════════════════════════════════════════ */
+export function destinationsCard(S) {
+  useCss();
+  const box = h('div', { class: 'stack', style: '--gap: 20px' }, h('div', { class: 'card card-pad sub' }, 'Loading…'));
+  const phone = S.phone, ro = !can('configure');
+  let v = null;
+  async function load() {
+    try { v = await api.get('/api/admin/relay/destinations'); } catch (err) { if (!quiet(err)) setChildren(box, message('error', `The destinations could not be read: ${err.message}`)); return; }
+    draw();
+  }
+  const health = d => {
+    if (!d.enabled) return ['Paused', ''];
+    if (d.secretUnreadable) return ['Needs its secret again', 'bad'];
+    const last = d.health?.last;
+    if (last && last.status === 'failed') return ['Failing', 'bad'];
+    if (last && last.status === 'retrying') return ['Retrying', 'warn'];
+    if (!d.routes.length) return ['Not used', ''];
+    return last ? ['Working', 'ok'] : ['Not sent yet', ''];
+  };
+  const note = d => {
+    const last = d.health?.last, bits = [];
+    if (d.secretUnreadable) return 'Its secret was saved with another encryption key. Edit it and enter it again.';
+    if (last && (last.status === 'failed' || last.status === 'retrying')) bits.push(`${last.lastError || 'Failed'} at ${whenText(last.lastAttemptAt)}.`);
+    if (d.health?.waiting) bits.push(`${fmt(d.health.waiting)} ${plural(d.health.waiting, 'message')} waiting.`);
+    if (d.health?.held) bits.push(`${fmt(d.health.held)} held while paused.`);
+    return bits.join(' ');
+  };
+  async function test(d, button) {
+    await busy(button, 'Sending…', async () => {
+      try { const r = await api.post(`/api/admin/relay/destinations/${d.id}/test`); toast(`Test sent to ${d.name} (${r.status ?? 'ok'}, ${r.ms ?? '?'} ms)`); }
+      catch (err) { if (!quiet(err)) toast(err.message, { ms: 10000 }); }
+      load();
+    });
+  }
+
+  function draw() {
+    if (v.off) return setChildren(box, offNote());
+    const list = h('section', { class: 'card', 'aria-labelledby': 'rl-dest-h' },
+      head('rl-dest-h', 'Destinations', 'Where routes send messages. Webhook addresses, tokens and header values are saved encrypted and never shown again.',
+        ro ? null : h('button', { type: 'button', class: 'btn btn-primary', dataset: { act: 'add-destination' }, onclick: () => chooseType() }, 'Add destination')),
+      !v.keyReady ? h('div', { style: `padding: ${pad(phone)}` }, message('warn', 'No encryption key is set up: only email destinations can be saved. See SETUP.md, "Encryption key for stored secrets".')) : null,
+      v.destinations.length ? v.destinations.map(d => {
+        const [word, tone] = health(d);
+        return h('div', { class: 'admin-row', dataset: { destination: d.id }, style: 'flex-wrap: wrap' },
+          h('div', { class: 'row-main', style: 'flex: 1 1 280px' },
+            h('div', { style: 'font-weight: 500' }, `${d.typeLabel} · ${d.name}`),
+            h('div', { class: 'label admin-wrap' }, [d.where, `${d.routes.length} ${plural(d.routes.length, 'route')}`, d.health?.sent7 ? `${fmt(d.health.sent7)} sent in 7 days` : null].filter(Boolean).join(' · ')),
+            note(d) ? h('div', { class: ['label admin-wrap', tone === 'bad' && 'admin-bad'] }, note(d)) : null),
+          chip(word, tone),
+          ro ? null : h('span', { class: 'admin-inline' },
+            h('button', { type: 'button', class: ['btn', phone && 'btn-touch'], onclick: e => test(d, e.currentTarget) }, 'Send test'),
+            h('button', { type: 'button', class: ['btn', phone && 'btn-touch'], onclick: () => editor(d.type, d) }, 'Edit')));
+      }) : h('div', { class: 'sub', style: `padding: ${pad(phone)}` }, 'No destinations yet.'));
+
+    const hosts = field({ label: 'Destinations on your network', value: (v.privateHosts || []).join(', '), placeholder: 'ntfy.lan, 10.0.0.20', disabled: ro, touch: phone, autocomplete: 'off',
+      help: 'Messages to this server or the local network are refused unless the host is listed here, for example a self-hosted ntfy. Host names or addresses, separated by commas.' });
+    const every = h('section', { class: 'card admin-card', 'aria-labelledby': 'rl-every-h' },
+      h('h2', { class: 'h2', id: 'rl-every-h' }, 'Every message'),
+      h('div', { class: 'rl-kv' },
+        h('span', 'Links to MDMLens'), h('span', v.dashboardUrl || h('span', { class: 'sub' }, 'Not set: messages carry no "Open in MDMLens" link.'), ' ', h('a', { class: 'link', href: sectionHref('alerts') }, 'Change')),
+        h('span', 'Time zone'), h('span', v.timeZone || '', ' ', h('a', { class: 'link', href: sectionHref('alerts') }, 'Change')),
+        h('span', 'Email'), h('span', v.smtpReady ? 'Sent through the mail server set up in Alert delivery' : h('span', 'No mail server yet: ', h('a', { class: 'link', href: sectionHref('alerts') }, 'set one up in Alert delivery')))),
+      h('div', { class: 'admin-inline', style: 'align-items: flex-end' }, h('div', { style: 'flex: 1 1 320px' }, hosts.el),
+        ro ? null : h('button', { type: 'button', class: 'btn', onclick: e => busy(e.currentTarget, 'Saving…', async () => {
+          try { await api.put('/api/admin/relay', { privateHosts: hosts.input.value }); toast('Saved'); load(); } catch (err) { if (!quiet(err)) toast(err.message); }
+        }) }, 'Save')));
+    setChildren(box, list, every);
+  }
+
+  function chooseType() {
+    modal({
+      title: 'Add a destination', sub: 'Each kind comes with a message layout you can change in any route.', width: 560,
+      body: close => h('div', { class: 'rl-types' }, Object.entries(v.types).map(([k, t]) => h('button', { type: 'button', class: 'btn rl-type', dataset: { type: k },
+        disabled: t.secret && !v.keyReady, onclick: () => { close(); editor(k, null); } },
+      h('span', { style: 'font-weight: 600' }, t.label), h('span', { class: 'label' }, t.secret && !v.keyReady ? 'Needs the encryption key' : t.hint)))),
+    });
+  }
+
+  function editor(type, d) {
+    const t = v.types[type];
+    const kept = d ? 'Saved. Leave empty to keep it.' : null;
+    const name = field({ label: 'Name', value: d ? d.name : '', maxlength: 80, placeholder: { email: 'IT team', slack: '#mac-alerts', teams: 'IT Ops', discord: '#alerts', ntfy: 'On-call phones', http: 'Help desk tickets' }[type], touch: phone });
+    const parts = [name];
+    const F = {};
+    if (type === 'email') {
+      F.to = field({ label: 'Send to', value: d ? (d.settings.to || []).join(', ') : '', placeholder: 'it-team@example.org', touch: phone, help: 'Email addresses, separated by commas. Sent through the mail server in Alert delivery.' });
+    } else if (type === 'slack' || type === 'teams' || type === 'discord') {
+      F.url = field({ label: 'Webhook address', type: 'password', autocomplete: 'off', placeholder: d ? '••••••••' : 'https://…', touch: phone, mono: true,
+        help: kept || { slack: 'In Slack: Apps › Incoming Webhooks › Add to a channel.', teams: 'In Teams: Workflows › "Send webhook alerts to a channel".', discord: 'In Discord: channel settings › Integrations › Webhooks.' }[type] });
+      if (type === 'slack') F.mention = checkbox('Add @here to high-importance messages', { checked: d ? d.settings.mention !== false : true });
+    } else if (type === 'ntfy') {
+      F.server = field({ label: 'Server', value: d ? d.settings.server : 'https://ntfy.sh', touch: phone, mono: true, help: 'Your own ntfy server, or https://ntfy.sh. A server on your network must be listed under "Destinations on your network".' });
+      F.topic = field({ label: 'Topic', value: d ? d.settings.topic : '', placeholder: 'mdm-oncall', touch: phone, mono: true });
+      F.token = field({ label: 'Access token', type: 'password', autocomplete: 'off', placeholder: d && d.hasToken ? '••••••••' : 'Optional', touch: phone, mono: true,
+        help: d && d.hasToken ? kept : 'Needed when the topic is protected (tk_…).' });
+      if (d && d.hasToken) F.clearToken = checkbox('Remove the saved token');
+    } else if (type === 'http') {
+      F.url = field({ label: 'Address', type: 'password', autocomplete: 'off', placeholder: d ? '••••••••' : 'https://helpdesk.example.org/api/tickets', touch: phone, mono: true,
+        help: kept || 'MDMLens POSTs JSON: { title, body, importance, links, event }.' });
+      F.headerName = field({ label: 'Header name', value: d ? d.headerName : '', placeholder: 'Optional, e.g. Authorization', touch: phone, mono: true });
+      F.headerValue = field({ label: 'Header value', type: 'password', autocomplete: 'off', placeholder: d && d.headerName ? '••••••••' : '', touch: phone, mono: true, help: d && d.headerName ? kept : null });
+    }
+    const err = h('div', { class: 'admin-slot' });
+    const read = () => {
+      const b = { name: name.input.value };
+      if (F.to) b.to = F.to.input.value;
+      if (F.url && F.url.input.value) b.url = F.url.input.value;
+      if (F.mention) b.mention = F.mention.input.checked;
+      if (F.server) { b.server = F.server.input.value; b.topic = F.topic.input.value; if (F.token.input.value) b.token = F.token.input.value; if (F.clearToken?.input.checked) b.token = null; }
+      if (F.headerName) { b.headerName = F.headerName.input.value; if (F.headerValue.input.value) b.headerValue = F.headerValue.input.value; }
+      if (!d) b.type = type;
+      return b;
+    };
+    const dlg = modal({
+      title: d ? `Edit ${t.label} destination` : `Add ${t.label}`, width: 560,
+      body: h('div', { class: 'stack', style: '--gap: 14px' }, err, parts.map(p => p.el), Object.values(F).map(p => p.el),
+        d ? h('div', { class: 'admin-sec' }, h('div', h('div', { style: 'font-weight: 500' }, d.enabled ? 'Pause' : 'Paused'),
+          h('div', { class: 'label' }, d.enabled ? 'Messages for it wait (held) until it is turned on again.' : 'Its held messages go when it is turned on.')),
+        h('button', { type: 'button', class: 'btn', onclick: async ev => busy(ev.currentTarget, '…', async () => {
+          try { v = await api.put(`/api/admin/relay/destinations/${d.id}`, { enabled: !d.enabled }); toast(d.enabled ? 'Paused' : 'Turned on'); dlg.close(); draw(); } catch (e) { if (!quiet(e)) setChildren(err, message('error', e.message)); }
+        }) }, d.enabled ? 'Pause' : 'Turn on')) : null,
+        d ? h('div', { class: 'admin-sec' }, h('div', h('div', { style: 'font-weight: 500' }, 'Remove'), h('div', { class: 'label' }, `Routes that use it stop sending there${d.routes.length ? ` (${d.routes.map(r => r.name).join(', ')})` : ''}. Messages waiting for it are cancelled.`)),
+          h('button', { type: 'button', class: 'btn btn-danger', onclick: async () => {
+            if (!await confirmDialog({ title: `Remove "${d.name}"?`, danger: true, confirm: 'Remove destination', text: 'This cannot be undone. Its saved secret is deleted.' })) return;
+            try { v = await api.del(`/api/admin/relay/destinations/${d.id}`); toast('Destination removed'); dlg.close(); draw(); } catch (e) { if (!quiet(e)) setChildren(err, message('error', e.message)); }
+          } }, 'Remove')) : null),
+      actions: close => [
+        h('button', { type: 'button', class: 'btn', onclick: () => close() }, 'Cancel'),
+        h('button', { type: 'button', class: 'btn btn-primary', dataset: { act: 'save-destination' }, onclick: ev => busy(ev.currentTarget, 'Saving…', async () => {
+          try {
+            v = d ? await api.put(`/api/admin/relay/destinations/${d.id}`, read()) : await api.post('/api/admin/relay/destinations', read());
+            toast(d ? 'Destination saved' : 'Destination added. Send a test to check it.');
+            close(); draw();
+          } catch (e) { if (!quiet(e)) setChildren(err, message('error', e.message)); }
+        }) }, d ? 'Save' : 'Add destination'),
+      ],
+    });
+  }
+
+  load();
+  return box;
+}
+
+/* ══ A device page's "Recent Jamf events" ═════════════════════ */
+/** A card for computer.js / mobile-device.js; nothing while the relay is off or has no events for it. */
+export function deviceEventsCard(kind, id, { phone } = {}) {
+  const slot = h('div', { style: 'display: contents' });
+  (async () => {
+    let r;
+    try { r = await api.get(`/api/relay/device-events?kind=${kind}&id=${encodeURIComponent(id)}`); } catch { return; }
+    if (!r.on && !r.total) return;
+    const link = e => (can('readSettings') ? sectionHref('events', `event=${encodeURIComponent(e.publicId)}`) : null);
+    setChildren(slot, h('section', { class: 'card', 'aria-labelledby': 'h-jamf-events', dataset: { part: 'jamf-events' } },
+      h('div', { style: phone ? 'padding: 16px 16px 10px' : 'padding: 18px 20px 6px' }, h('h2', { class: 'h2', id: 'h-jamf-events' }, 'Recent Jamf events'),
+        h('div', { class: 'label', style: 'margin-top: 2px' }, r.total ? `${fmt(r.total)} in the event log` : 'Webhooks from Jamf Pro about this device appear here.')),
+      r.rows.length ? r.rows.map(e => h(link(e) ? 'a' : 'div', { class: link(e) ? 'detail-rowlink' : 'row', href: link(e) },
+        h('div', { class: 'row-main' }, h('div', { style: 'font-weight: 500' }, label(e.type, e.outcome)), h('div', { class: 'label' }, whenText(e.receivedAt))),
+        e.outcome === 'failure' ? chip('Failed', 'bad') : e.outcome === 'success' ? chip('Succeeded', 'ok') : null))
+        : h('div', { class: 'row sub' }, 'None yet.')));
+  })();
+  return slot;
+}
+

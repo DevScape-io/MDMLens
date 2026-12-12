@@ -3474,6 +3474,7 @@ function relaySettings() {
     ipCheck: RELAY_IP_CHECKS.includes(r.ipCheck) ? r.ipCheck : 'warn',
     jamfRegion: typeof r.jamfRegion === 'string' && r.jamfRegion ? r.jamfRegion : 'us-all-regions',
     privateHosts: Array.isArray(r.privateHosts) ? r.privateHosts.filter(h => typeof h === 'string') : [],
+    publicUrl: typeof r.publicUrl === 'string' ? r.publicUrl : '',
   };
 }
 let relayJamfIpsMemo = null;
@@ -3530,7 +3531,8 @@ function relayView() {
   return {
     on: relayOn(), enabled: s.enabled, enabledByEnv: process.env.RELAY === 'on',
     path: '/in/jamf', header: 'X-MDMLens-Key', keys, ipCheck: s.ipCheck, ipChecks: RELAY_IP_CHECKS, privateHosts: s.privateHosts,
-    keyReady: !!SECRET_KEY, dashboardUrl: notifySettings().dashboardUrl,
+    keyReady: !!SECRET_KEY, dashboardUrl: notifySettings().dashboardUrl, publicUrl: s.publicUrl,
+    jamfUrl: config.jamf?.baseUrl || '',
     jamfIps: relayJamfIps().info(), intake: relayIngest.stats(), counts,
   };
 }
@@ -3557,6 +3559,18 @@ app.put('/api/admin/relay', requireCan('configure'), (req, res) => {
     try { relayJamfIps().setRegion(String(b.jamfRegion)); } catch (err) { return res.status(400).json({ error: err.message }); }
     patch.jamfRegion = String(b.jamfRegion);
     said.push(`Set the Jamf Cloud region to ${patch.jamfRegion}`);
+  }
+  if (b.publicUrl !== undefined) {
+    const raw = String(b.publicUrl || '').trim();
+    let url = '';
+    if (raw) {
+      let u;
+      try { u = new URL(raw.includes('://') ? raw : `https://${raw}`); } catch { u = null; }
+      if (!u || u.protocol !== 'https:' || u.username || u.password) return res.status(400).json({ error: 'Enter the public address as https://hooks.example.org' });
+      url = u.origin;
+    }
+    patch.publicUrl = url;
+    said.push(`Set the public address for Jamf webhooks to ${url || 'none'}`);
   }
   if (b.privateHosts !== undefined) {
     const list = (Array.isArray(b.privateHosts) ? b.privateHosts : String(b.privateHosts).split(/[\s,]+/)).map(x => String(x).trim().toLowerCase()).filter(Boolean);

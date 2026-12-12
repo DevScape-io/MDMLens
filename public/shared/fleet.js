@@ -1352,8 +1352,28 @@ function cleanDashboardLayout(raw, { lenient = false } = {}) {
   return { title, tiles };
 }
 
+/* ── Jamf Pro webhook events (the relay) ────────────────────── */
+/** Plain words for each Jamf Pro webhook event type; MDMLensAlert is MDMLens's own. */
+const JAMF_EVENT_LABELS = {
+  ComputerAdded: 'Computer added', ComputerCheckIn: 'Computer checked in', ComputerInventoryCompleted: 'Computer inventory',
+  ComputerPatchPolicyCompleted: 'Patch policy finished', ComputerPolicyFinished: 'Policy finished', ComputerPushCapabilityChanged: 'Computer push changed',
+  DeviceAddedToDEP: 'Added to Automated Device Enrollment', JSSShutdown: 'Jamf Pro stopping', JSSStartup: 'Jamf Pro started',
+  MobileDeviceCheckIn: 'Mobile device checked in', MobileDeviceCommandCompleted: 'Command finished', MobileDeviceEnrolled: 'Mobile device enrolled',
+  MobileDeviceInventoryCompleted: 'Mobile device inventory', MobileDevicePushSent: 'Push sent', MobileDeviceUnEnrolled: 'Mobile device unenrolled',
+  PatchSoftwareTitleUpdated: 'New version available', PushSent: 'Push sent', RestAPIOperation: 'Jamf Pro API change', SCEPChallenge: 'SCEP challenge',
+  SmartGroupComputerMembershipChange: 'Smart group changed (computers)', SmartGroupMobileDeviceMembershipChange: 'Smart group changed (mobile)',
+  SmartGroupUserMembershipChange: 'Smart group changed (users)', MDMLensAlert: 'Needs attention',
+};
+const JAMF_EVENT_FAILED = { ComputerPolicyFinished: 'Policy failed', ComputerPatchPolicyCompleted: 'Patch policy failed', MobileDeviceCommandCompleted: 'Command failed' };
+/** "Policy failed", "Computer checked in"; an unknown type is split into words. */
+function jamfEventLabel(type, outcome) {
+  if (outcome === 'failure' && JAMF_EVENT_FAILED[type]) return JAMF_EVENT_FAILED[type];
+  return JAMF_EVENT_LABELS[type] || String(type || '').replace(/([a-z])([A-Z])/g, '$1 $2');
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    JAMF_EVENT_LABELS, jamfEventLabel,
     countField, extractComputerFamily, maxOSFor, maxMobileOSFor, osCeiling, osCeilingForModel, extractMobileFamily,
     setProductDb, findProduct, productCeiling, familyCeilings,
     getMacMajor, getIOSMajor, macOrd, iosOrd, normalizeVersion, compareVersions, versionStats,
