@@ -1,0 +1,254 @@
+'use strict';
+// Routes, templates, destinations and the send queue (lib/relay/router, template, destinations, worker).
+const { test, describe, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+
+const storeLib = require('../lib/relay/store');
+const router = require('../lib/relay/router');
+const template = require('../lib/relay/template');
+const dests = require('../lib/relay/destinations');
+const workerLib = require('../lib/relay/worker');
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mdmlens-relay-delivery-'));
+const T0 = Date.parse('2026-12-12T15:00:00Z');
+
+function event(store, over = {}) {
+  const e = { type: 'ComputerPolicyFinished', raw: '{"event":{"policyId":12}}', receivedAt: T0, eventTime: T0, subject: 'Lab Mac', serial: 'C02',
+    deviceKind: 'computer', deviceId: '11', outcome: 'failure',
+    normalized: { policy: { id: '12' }, known: { inMDMLens: true, kind: 'computer', jamfId: '11', siteId: '2', site: 'North', model: 'MacBook Air', compliance: 'failing' } }, ...over };
+  const { id } = store.addEvent(e);
+  return store.getEventById(id);
+}
+const settings = () => ({ org: 'Example', dashboardUrl: 'https://mdmlens.example.org', jamfUrl: 'https://x.jamfcloud.com', timeZone: 'America/Chicago' });
+
+describe('routes', () => {
+  test('a spec is checked and cleaned', () => {
+    const s = router.cleanSpec({ events: ['ComputerPolicyFinished', 'ComputerPolicyFinished'], conditions: [{ field: 'policyId', op: 'not_one_of', value: '99, 104' }], importance: 'high', limit: { count: 1, minutes: 10 } });
+    assert.deepEqual(s.events, ['ComputerPolicyFinished']);
+    assert.deepEqual(s.conditions[0].value, ['99', '104']);
+    assert.deepEqual(s.limit, { count: 1, minutes: 10, per: 'device' });
+    assert.equal(s.match, 'all');
+    for (const bad of [{}, { events: ['bad type!'] }, { events: ['X'], conditions: [{ field: 'nope', op: 'is', value: 1 }] },
+      { events: ['X'], conditions: [{ field: 'outcome', op: 'is', value: '' }] }, { events: ['X'], title: '{% if %}' }, { events: ['X'], limit: { count: 0.5, minutes: 1 } }]) {
+      assert.throws(() => router.cleanSpec(bad), e => e.userError, JSON.stringify(bad));
+    }
+    assert.throws(() => router.cleanSpec({ events: ['Nope'] }, { eventTypes: ['ComputerAdded'] }), /Unknown event type/);
+  });
+
+  test('matching: event types, all/any conditions, case-insensitive', () => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    const e = event(st);
+    const m = spec => router.matches(router.cleanSpec(spec), e);
+    assert.equal(m({ events: ['ComputerPolicyFinished'] }), true);
+    assert.equal(m({ events: ['*'] }), true);
+    assert.equal(m({ events: ['ComputerAdded'] }), false);
+    assert.equal(m({ events: ['*'], conditions: [{ field: 'outcome', op: 'is', value: 'FAILURE' }, { field: 'site', op: 'one_of', value: ['2', '3'] }] }), true);
+    assert.equal(m({ events: ['*'], conditions: [{ field: 'outcome', op: 'is', value: 'success' }, { field: 'site', op: 'one_of', value: ['2'] }] }), false);
+    assert.equal(m({ events: ['*'], match: 'any', conditions: [{ field: 'outcome', op: 'is', value: 'success' }, { field: 'site', op: 'one_of', value: ['2'] }] }), true);
+    assert.equal(m({ events: ['*'], conditions: [{ field: 'policyId', op: 'not_one_of', value: ['12'] }] }), false);
+    assert.equal(m({ events: ['*'], conditions: [{ field: 'subject', op: 'contains', value: 'lab' }] }), true);
+    assert.equal(m({ events: ['*'], conditions: [{ field: 'groupName', op: 'is', value: 'x' }] }), false);   // missing never "is"
+    assert.equal(m({ events: ['*'], conditions: [{ field: 'groupName', op: 'is_not', value: 'x' }] }), true);
+    st.close();
+  });
+
+  test('routing queues one message per destination; held when paused; limited per device', async () => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    const a = st.saveDestination({ name: 'A', type: 'http', settings: {}, secrets: 'x' });
+    const b = st.saveDestination({ name: 'B', type: 'http', settings: {}, secrets: 'x', enabled: false });
+    st.saveRoute({ name: 'Failed policies', spec: router.cleanSpec({ events: ['ComputerPolicyFinished'], conditions: [{ field: 'outcome', op: 'is', value: 'failure' }], limit: { count: 1, minutes: 10 } }), destinationIds: [a, b] });
+    st.saveRoute({ name: 'Off', enabled: false, spec: router.cleanSpec({ events: ['*'] }), destinationIds: [a] });
+    st.saveRoute({ name: 'Nowhere', spec: router.cleanSpec({ events: ['*'] }), destinationIds: [] });
+    const e1 = event(st);
+    const r1 = await router.routeEvent(e1, { store: st, settings, now: () => T0 });
+    assert.deepEqual(r1, { routes: 1, deliveries: 2, limited: 0 });
+    const ds = st.deliveriesFor(e1.id);
+    assert.deepEqual(ds.map(d => d.status).sort(), ['held', 'queued']);
+    const msg = JSON.parse(ds[0].body);
+    assert.equal(msg.title, 'Policy failed: Lab Mac');
+    assert.match(msg.body, /North · MacBook Air/);
+    assert.match(msg.body, /Dec 12, 9:00 AM/);
+    assert.deepEqual(msg.links.map(l => l.url), ['https://mdmlens.example.org/#/computers/11', 'https://x.jamfcloud.com/computers.html?id=11&o=r']);
+    assert.equal(st.getEventById(e1.id).status, 'queued');
+    // The same device again within 10 minutes: limited.
+    const e2 = event(st);
+    assert.deepEqual(await router.routeEvent(e2, { store: st, settings, now: () => T0 + 60000 }), { routes: 0, deliveries: 0, limited: 1 });
+    assert.equal(st.getEventById(e2.id).status, 'unrouted');
+    assert.equal(st.getEventById(e2.id).normalized.limitedBy, 1);
+    // Another device: not limited. After the window: not limited.
+    assert.equal((await router.routeEvent(event(st, { deviceId: '12' }), { store: st, settings, now: () => T0 + 60000 })).routes, 1);
+    assert.equal((await router.routeEvent(event(st), { store: st, settings, now: () => T0 + 11 * 60000 })).routes, 1);
+    // A successful run matches nothing.
+    const ok = event(st, { outcome: 'success' });
+    await router.routeEvent(ok, { store: st, settings });
+    assert.equal(st.getEventById(ok.id).status, 'unrouted');
+    st.close();
+  });
+
+  test("a template that fails at send time falls back to the standard message, saying so", async () => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    const spec = router.cleanSpec({ events: ['*'], title: '{% render "x" %}' });
+    const m = await router.message(spec, event(st), settings());
+    assert.equal(m.title, 'Policy failed: Lab Mac');
+    assert.match(m.body, /could not be used/);
+    st.close();
+  });
+});
+
+describe('templates', () => {
+  test('variables, the jamf payload, time zone; no file access; runaway loops stopped', async () => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    const ctx = template.context(event(st), settings());
+    const r = await template.render({ title: '{{ device.name }} {{ policy.id }} {{ jamf.event.policyId }}', body: '{{ event.time | date: "%-I:%M %p" }} {{ device.jamf_link }}' }, ctx, { timeZone: 'America/Chicago' });
+    assert.equal(r.title, 'Lab Mac 12 12');
+    assert.equal(r.body, '9:00 AM https://x.jamfcloud.com/computers.html?id=11&o=r');
+    await assert.rejects(template.render({ title: '{% include "/etc/passwd" %}' }, ctx));
+    await assert.rejects(template.render({ title: '{% for i in (1..100000000) %}xxxxxxxxxx{% endfor %}' }, ctx));
+    assert.match(template.check('{{ a | nosuch }}'), /nosuch/);
+    assert.match(template.check('x'.repeat(5000)), /at most/);
+    assert.equal(template.check('{{ device.name | upcase }}'), null);
+    st.close();
+  });
+});
+
+describe('destinations', () => {
+  test('input is checked; secrets kept when left empty; the view shows hosts only', () => {
+    const c = dests.clean('slack', { url: 'https://hooks.slack.com/services/T/B/secretpart' });
+    assert.equal(c.secrets.url, 'https://hooks.slack.com/services/T/B/secretpart');
+    assert.equal(dests.clean('slack', {}, c.secrets).secrets.url, c.secrets.url);
+    const v = dests.view({ id: 1, name: 'S', type: 'slack', settings: c.settings, enabled: true }, c.secrets);
+    assert.equal(v.where, 'hooks.slack.com');
+    assert.ok(!JSON.stringify(v).includes('secretpart'));
+    assert.throws(() => dests.clean('slack', { url: 'http://hooks.slack.com/x' }), /https/);
+    assert.throws(() => dests.clean('discord', { url: 'https://example.org/x' }), /discord/);
+    assert.throws(() => dests.clean('email', { to: 'not-an-address' }), /not an email/);
+    assert.deepEqual(dests.clean('email', { to: 'a@example.org, b@example.org; a@example.org' }).settings.to, ['a@example.org', 'b@example.org']);
+    assert.throws(() => dests.clean('ntfy', { server: 'https://ntfy.example.org', topic: 'bad topic' }), /topic/);
+    const n = dests.clean('ntfy', { server: 'http://ntfy.lan/', topic: 'mdm-oncall', token: 'tk_1' });
+    assert.equal(n.settings.server, 'http://ntfy.lan');
+    assert.equal(dests.clean('ntfy', { server: 'http://ntfy.lan', topic: 'x' }, n.secrets).secrets.token, 'tk_1');
+    assert.equal(dests.clean('ntfy', { server: 'http://ntfy.lan', topic: 'x', token: null }, n.secrets).secrets.token, '');
+    assert.throws(() => dests.clean('http', { url: 'https://x.example.org', headerName: 'Host', headerValue: 'y' }), /sets Host itself/);
+    assert.throws(() => dests.clean('http', { url: 'https://x.example.org', headerName: 'X-Key' }), /value/);
+    assert.throws(() => dests.clean('nope', {}), /kind/);
+  });
+
+  test('message formats for Slack, Teams, Discord and ntfy', () => {
+    const msg = { title: 'Policy failed: <Lab> & Mac', body: 'North', importance: 'high', links: [{ title: 'Open', url: 'https://m.example.org/#/computers/1' }] };
+    assert.match(dests.FORMAT.slack(msg, { settings: {} }).text, /^<!here> \*Policy failed: &lt;Lab&gt; &amp; Mac\*\nNorth\n<https:\/\/m\.example\.org\/#\/computers\/1\|Open>$/);
+    assert.ok(!dests.FORMAT.slack(msg, { settings: { mention: false } }).text.includes('<!here>'));
+    const card = dests.FORMAT.teams(msg).attachments[0].content;
+    assert.equal(card.body[0].color, 'Attention');
+    assert.equal(card.actions[0].url, 'https://m.example.org/#/computers/1');
+    assert.deepEqual(dests.FORMAT.discord(msg).allowed_mentions, { parse: [] });
+    const n = dests.FORMAT.ntfy(msg, { settings: { topic: 't' } });
+    assert.equal(n.priority, 4);
+    assert.equal(n.click, 'https://m.example.org/#/computers/1');
+  });
+
+  describe('sending, against a local receiver', () => {
+    let server, url, answers = [], got = [];
+    before(async () => {
+      server = http.createServer((req, res) => {
+        let b = '';
+        req.on('data', c => { b += c; });
+        req.on('end', () => {
+          got.push({ path: req.url, headers: req.headers, body: b });
+          const [status, extra] = answers.shift() || [200, {}];
+          res.writeHead(status, extra);
+          res.end(status === 200 ? 'ok' : 'nope');
+        });
+      });
+      await new Promise(r => server.listen(0, '127.0.0.1', r));
+      url = `http://127.0.0.1:${server.address().port}`;
+    });
+    after(() => new Promise(r => server.close(r)));
+
+    test('a local address is refused unless its host is allowed', async () => {
+      const d = { type: 'http', settings: {} };
+      await assert.rejects(dests.send(d, { url: `${url}/hook` }, { title: 't', body: 'b' }, {}), /Destinations on your network/);
+      await assert.rejects(dests.send({ type: 'slack', settings: {} }, { url: 'https://127.0.0.1:1/x' }, { title: 't', body: 'b' }, {}), /local network/);
+      const r = await dests.send(d, { url: `${url}/hook`, headerName: 'X-Key', headerValue: 'v1' }, { title: 't', body: 'b', data: { id: 'evt_1' } }, { privateHosts: ['127.0.0.1'] });
+      assert.equal(r.status, 200);
+      const last = got.at(-1);
+      assert.equal(last.headers['x-key'], 'v1');
+      assert.deepEqual(JSON.parse(last.body).event, { id: 'evt_1' });
+    });
+
+    test('ntfy posts JSON to the server with the token', async () => {
+      await dests.send({ type: 'ntfy', settings: { server: url, topic: 'mdm' } }, { token: 'tk_9' }, { title: 'T', body: 'B', importance: 'normal' }, { privateHosts: ['127.0.0.1'] });
+      const last = got.at(-1);
+      assert.equal(last.path, '/');
+      assert.equal(last.headers.authorization, 'Bearer tk_9');
+      assert.equal(JSON.parse(last.body).topic, 'mdm');
+    });
+
+    test('the worker: delivered, retried on 503 with backoff, stopped on 404, held while paused', async () => {
+      const dataDir = tmp();
+      let t = T0;
+      const st = storeLib.open({ dataDir, now: () => t });
+      const good = st.saveDestination({ name: 'Good', type: 'http', settings: {}, secrets: 's' });
+      const flaky = st.saveDestination({ name: 'Flaky', type: 'http', settings: {}, secrets: 's' });
+      const gone = st.saveDestination({ name: 'Gone', type: 'http', settings: {}, secrets: 's' });
+      const paused = st.saveDestination({ name: 'Paused', type: 'http', settings: {}, secrets: 's', enabled: false });
+      const paths = { [good]: '/good', [flaky]: '/flaky', [gone]: '/gone', [paused]: '/paused' };
+      st.saveRoute({ name: 'All', spec: router.cleanSpec({ events: ['*'] }), destinationIds: [good, flaky, gone, paused] });
+      const e = event(st);
+      await router.routeEvent(e, { store: st, settings, now: () => t });
+      const w = workerLib.create({ store: st, now: () => t, log: { warn() {}, error() {} },
+        secretsOf: d => ({ url: `${url}${paths[d.id]}` }), env: () => ({ privateHosts: ['127.0.0.1'] }) });
+      answers = [];
+      // Each destination is sent to side by side; answer by path.
+      const byPath = { '/good': [200, {}], '/flaky': [503, {}], '/gone': [404, {}] };
+      server.removeAllListeners('request');
+      server.on('request', (req, res) => { req.resume(); req.on('end', () => { const [s] = byPath[req.url] || [500]; res.writeHead(s); res.end(); }); });
+      assert.equal(await w.tick(), 3);                 // the paused one was held when routed
+      const status = () => Object.fromEntries(st.deliveriesFor(e.id).map(d => [st.getDestination(d.destinationId).name, d.status]));
+      assert.deepEqual(status(), { Good: 'delivered', Flaky: 'retrying', Gone: 'failed', Paused: 'held' });
+      assert.equal(st.getEventById(e.id).status, 'failed');
+      const flakyRow = st.deliveriesFor(e.id).find(d => d.destinationId === flaky);
+      assert.equal(flakyRow.nextAttemptAt, T0 + 60000);
+      assert.match(flakyRow.lastError, /^503/);
+      assert.equal(await w.tick(), 0);                 // not due yet
+      t += 61000; byPath['/flaky'] = [200, {}];
+      assert.equal(await w.tick(), 1);
+      assert.equal(status().Flaky, 'delivered');
+      // Turn the paused one on: its message goes.
+      st.saveDestination({ ...st.getDestination(paused), enabled: true });
+      assert.equal(st.releaseHeld(paused, t), 1);
+      byPath['/paused'] = [200, {}];
+      await w.tick();
+      assert.equal(status().Paused, 'delivered');
+      // Send again after a failure.
+      const goneRow = st.deliveriesFor(e.id).find(d => d.destinationId === gone);
+      byPath['/gone'] = [200, {}];
+      st.requeue(goneRow.id, t);
+      await w.tick();
+      assert.equal(status().Gone, 'delivered');
+      assert.equal(st.settleEvent(e.id), 'delivered');
+      const health = st.destinationHealth(t);
+      assert.equal(health[flaky].last.status, 'delivered');
+      st.close();
+    });
+
+    test('a failure that may pass stops after the last attempt', async () => {
+      let t = T0;
+      const st = storeLib.open({ dataDir: tmp(), now: () => t });
+      const d = st.saveDestination({ name: 'Down', type: 'http', settings: {}, secrets: 's' });
+      st.saveRoute({ name: 'All', spec: router.cleanSpec({ events: ['*'] }), destinationIds: [d] });
+      const e = event(st);
+      await router.routeEvent(e, { store: st, settings, now: () => t });
+      const w = workerLib.create({ store: st, now: () => t, log: { warn() {}, error() {} }, secretsOf: () => ({ url: 'x' }), env: () => ({}),
+        send: async () => { throw Object.assign(new Error('no answer'), { retry: true }); } });
+      for (let i = 0; i < workerLib.MAX_ATTEMPTS; i++) { await w.tick(); t += 5 * 60 * 60 * 1000; }
+      const row = st.deliveriesFor(e.id)[0];
+      assert.equal(row.status, 'failed');
+      assert.equal(row.attempts, workerLib.MAX_ATTEMPTS);
+      st.close();
+    });
+  });
+});

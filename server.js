@@ -162,7 +162,7 @@ const relayIngest = require('./lib/relay/ingest').makeIngest({
   callerIp: relayCallerIp,
   ipCheck: () => relaySettings().ipCheck,
   isJamfIp: ip => relayJamfIps().check(ip),
-  onStored: (stored, parsed) => relayEnrich(stored, parsed),
+  onStored: (stored, parsed) => { relayAfterStore(stored, parsed).catch(err => console.warn(`[relay] Routing ${stored.publicId} failed: ${err.message}`)); },
 });
 app.post('/in/jamf', relayIngest.gate, express.raw({ type: () => true, limit: '1mb' }), relayIngest.accept);
 
@@ -3463,7 +3463,8 @@ function notifyTick() {
 
 // ── Jamf webhook relay: settings ─────────────────────────────────────────────
 // config.relay = { enabled, keys: [{ id, hash, createdAt, retiresAt }],
-//                  ipCheck: 'off' | 'warn' | 'enforce', jamfRegion }
+//                  ipCheck: 'off' | 'warn' | 'enforce', jamfRegion, privateHosts: [host] }
+// Routes, destinations and what was sent live in relay.db (lib/relay/store.js).
 // Keys are kept only as hashes: a new key is shown once, in the answer that makes it.
 const RELAY_IP_CHECKS = ['off', 'warn', 'enforce'];
 function relaySettings() {
@@ -3472,6 +3473,7 @@ function relaySettings() {
     enabled: r.enabled === true,
     ipCheck: RELAY_IP_CHECKS.includes(r.ipCheck) ? r.ipCheck : 'warn',
     jamfRegion: typeof r.jamfRegion === 'string' && r.jamfRegion ? r.jamfRegion : 'us-all-regions',
+    privateHosts: Array.isArray(r.privateHosts) ? r.privateHosts.filter(h => typeof h === 'string') : [],
   };
 }
 let relayJamfIpsMemo = null;
@@ -3491,6 +3493,32 @@ function relayEnrich(stored, parsed) {
   const fields = relayEnricherMemo.describe({ deviceKind: parsed.deviceKind, deviceId: parsed.deviceId, serial: parsed.serial });
   if (fields) relayStore().addToEvent(stored.id, fields);
 }
+// What every message is filled in with, besides the event.
+function relayMessageSettings() {
+  const n = notifySettings();
+  return { org: displaySettings().orgName, dashboardUrl: n.dashboardUrl, jamfUrl: config.jamf?.baseUrl || '', timeZone: n.timeZone };
+}
+// After an event is stored and answered: add what MDMLens knows, route it, send.
+async function relayAfterStore(stored, parsed) {
+  relayEnrich(stored, parsed);
+  const e = relayStore().getEventById(stored.id);
+  const r = await require('./lib/relay/router').routeEvent(e, { store: relayStore(), settings: relayMessageSettings });
+  if (r.deliveries) setImmediate(() => relayWorker().tick());
+}
+// A destination's secrets, sealed with the encryption key and bound to the destination's id.
+const destLabel = id => `relay:destination:${id}`;
+function relaySecretsOf(d) {
+  if (!d || !d.secrets || !SECRET_KEY) return null;
+  try { return JSON.parse(require('./lib/secret-box').open(d.secrets, SECRET_KEY, destLabel(d.id))); } catch { return null; }
+}
+const relaySeal = (id, secrets) => (secrets ? require('./lib/secret-box').seal(JSON.stringify(secrets), SECRET_KEY, destLabel(id)) : null);
+let relayWorkerMemo = null;
+function relayWorker() {
+  return (relayWorkerMemo ||= require('./lib/relay/worker').create({
+    store: relayStore(), secretsOf: relaySecretsOf,
+    env: () => ({ smtp: notifySettings().smtp, privateHosts: relaySettings().privateHosts }),
+  }));
+}
 function relayView() {
   const s = relaySettings(), now = Date.now();
   const keys = (config.relay?.keys || []).filter(k => !k.retiresAt || k.retiresAt > now)
@@ -3501,7 +3529,8 @@ function relayView() {
   }
   return {
     on: relayOn(), enabled: s.enabled, enabledByEnv: process.env.RELAY === 'on',
-    path: '/in/jamf', header: 'X-MDMLens-Key', keys, ipCheck: s.ipCheck, ipChecks: RELAY_IP_CHECKS,
+    path: '/in/jamf', header: 'X-MDMLens-Key', keys, ipCheck: s.ipCheck, ipChecks: RELAY_IP_CHECKS, privateHosts: s.privateHosts,
+    keyReady: !!SECRET_KEY, dashboardUrl: notifySettings().dashboardUrl,
     jamfIps: relayJamfIps().info(), intake: relayIngest.stats(), counts,
   };
 }
@@ -3528,6 +3557,14 @@ app.put('/api/admin/relay', requireCan('configure'), (req, res) => {
     try { relayJamfIps().setRegion(String(b.jamfRegion)); } catch (err) { return res.status(400).json({ error: err.message }); }
     patch.jamfRegion = String(b.jamfRegion);
     said.push(`Set the Jamf Cloud region to ${patch.jamfRegion}`);
+  }
+  if (b.privateHosts !== undefined) {
+    const list = (Array.isArray(b.privateHosts) ? b.privateHosts : String(b.privateHosts).split(/[\s,]+/)).map(x => String(x).trim().toLowerCase()).filter(Boolean);
+    if (list.length > 20) return res.status(400).json({ error: 'At most 20 hosts.' });
+    const bad = list.find(x => !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$|^[0-9a-f:]+$/.test(x));
+    if (bad) return res.status(400).json({ error: `"${bad.slice(0, 60)}" is not a host name or address (no http:// and no port).` });
+    patch.privateHosts = [...new Set(list)];
+    said.push(`Set the destinations allowed on the local network to: ${patch.privateHosts.join(', ') || 'none'}`);
   }
   if (!said.length) return res.status(400).json({ error: 'Nothing to change.' });
   saveRelay(patch);
@@ -3558,22 +3595,281 @@ app.post('/api/admin/relay/jamf-ips/refresh', requireCan('configure'), async (re
   res.json({ changed: r.changed, added: r.added, removed: r.removed, ...relayView() });
 });
 
-// The event log. For now only the Owner, who sees every site; the page in
-// Settings (with site limits for Administrators) comes with the relay's UI.
-app.get('/api/admin/relay/events', requireCan('configure'), (req, res) => {
-  if (!relayOn() && !fs.existsSync(path.join(DATA_DIR, 'relay.db'))) return res.json({ rows: [], total: 0 });
+// The event log: for everyone who reads settings, limited to their sites. An
+// event MDMLens could not place at a site is shown only to those who see every site.
+const relayDbThere = () => relayOn() || fs.existsSync(path.join(DATA_DIR, 'relay.db'));
+const relaySitesFor = req => { const scope = siteScope(req); return scope ? [...scope] : null; };
+function relayEventVisible(req, e) {
+  const sites = relaySitesFor(req);
+  return !sites || sites.includes(String(e.normalized?.known?.siteId ?? ''));
+}
+const relayDeliveryView = d => ({ id: d.id, status: d.status, attempts: d.attempts, routeId: d.routeId, routeName: d.routeName ?? null,
+  destinationId: d.destinationId, destinationName: d.destinationName ?? null, destinationType: d.destinationType ?? null,
+  lastStatus: d.lastStatus, lastError: d.lastError, lastAttemptAt: d.lastAttemptAt, nextAttemptAt: d.nextAttemptAt, doneAt: d.doneAt });
+
+app.get('/api/admin/relay/events', requireCan('readSettings'), (req, res) => {
+  if (!relayDbThere()) return res.json({ rows: [], total: 0, counts: null });
   const q = req.query, num = v => (v === undefined || v === '' ? undefined : Number(v));
+  const status = typeof q.status === 'string' ? q.status : '';
   const out = relayStore().listEvents({
-    status: q.status || undefined, type: q.type || undefined, deviceKind: q.deviceKind || undefined, deviceId: q.deviceId || undefined,
+    ...(status === 'problems' ? { statuses: ['failed', 'retrying', 'held'] } : { status: status || undefined }),
+    type: q.type || undefined, deviceKind: q.deviceKind || undefined, deviceId: q.deviceId || undefined, site: q.site || undefined,
+    outcome: q.outcome || undefined, sites: relaySitesFor(req) || undefined,
     q: typeof q.q === 'string' ? q.q.slice(0, 200) : undefined, since: num(q.since), until: num(q.until), limit: num(q.limit), offset: num(q.offset),
   });
-  res.json({ total: out.total, rows: out.rows.map(({ raw, ...e }) => e) });
+  const ds = relayStore().deliveryRows(out.rows.map(e => e.id));
+  const rows = out.rows.map(({ raw, id, ...e }) => ({ ...e, deliveries: ds.filter(d => d.eventId === id).map(relayDeliveryView) }));
+  const counts = relaySitesFor(req) ? null : relayStore().eventCounts({ since: num(q.since) });
+  res.json({ total: out.total, rows, counts });
 });
 
-app.get('/api/admin/relay/events/:publicId', requireCan('configure'), (req, res) => {
-  const e = relayOn() || fs.existsSync(path.join(DATA_DIR, 'relay.db')) ? relayStore().getEvent(req.params.publicId) : null;
+app.get('/api/admin/relay/events/:publicId', requireCan('readSettings'), (req, res) => {
+  const e = relayDbThere() ? relayStore().getEvent(req.params.publicId) : null;
+  if (!e || !relayEventVisible(req, e)) return res.status(404).json({ error: 'No such event (it may have passed its keep date).' });
+  const { id, ...rest } = e;
+  res.json({ ...rest, deliveries: relayStore().deliveryRows([id]).map(relayDeliveryView) });
+});
+
+// Send again: an event's failed or cancelled messages, or (with none) route it again.
+app.post('/api/admin/relay/events/:publicId/resend', requireCan('configure'), async (req, res) => {
+  const e = relayDbThere() ? relayStore().getEvent(req.params.publicId) : null;
   if (!e) return res.status(404).json({ error: 'No such event (it may have passed its keep date).' });
-  res.json({ ...e, deliveries: relayStore().deliveriesFor(e.id) });
+  const again = relayStore().deliveriesFor(e.id).filter(d => d.status === 'failed' || d.status === 'cancelled');
+  let routed = null;
+  if (again.length) for (const d of again) relayStore().requeue(d.id);
+  else routed = await require('./lib/relay/router').routeEvent(e, { store: relayStore(), settings: relayMessageSettings });
+  relayStore().settleEvent(e.id);
+  logAccess(req, 'changed', `Sent the Jamf event ${e.type} (${e.publicId}) again`);
+  setImmediate(() => relayWorker().tick());
+  res.json({ requeued: again.length, routed });
+});
+
+app.post('/api/admin/relay/deliveries/:id/resend', requireCan('configure'), (req, res) => {
+  const d = relayDbThere() ? relayStore().getDelivery(req.params.id) : null;
+  if (!d) return res.status(404).json({ error: 'That message no longer exists.' });
+  relayStore().requeue(d.id);
+  relayStore().settleEvent(d.eventId);
+  logAccess(req, 'changed', `Sent a Jamf event message again (${d.id})`);
+  setImmediate(() => relayWorker().tick());
+  res.json({ ok: true });
+});
+
+// A device page's "Recent Jamf events": anyone who may see the device.
+app.get('/api/relay/device-events', (req, res) => {
+  const kind = req.query.kind === 'mobile' ? 'mobile' : 'computer', id = String(req.query.id || '');
+  if (!/^\d{1,12}$/.test(id)) return res.status(400).json({ error: 'id is a Jamf id.' });
+  if (!relayDbThere()) return res.json({ on: relayOn(), rows: [], total: 0 });
+  const sites = relaySitesFor(req);
+  const out = relayStore().listEvents({ deviceKind: kind, deviceId: id, limit: 10, sites: sites || undefined });
+  res.json({ on: relayOn(), total: out.total, rows: out.rows.map(({ raw, id: _id, normalized, ...e }) => ({ ...e, known: normalized?.known || null })) });
+});
+
+// For Home: is anything failing to send? Owners, Administrators and Auditors.
+app.get('/api/admin/relay/summary', requireCan('readSettings'), (req, res) => {
+  if (!relayDbThere()) return res.json({ on: relayOn(), failed24h: 0, destinations: 0 });
+  const f = relayStore().failedSince(Date.now() - 24 * 60 * 60 * 1000);
+  res.json({ on: relayOn(), failed24h: f.c || 0, destinations: f.d || 0 });
+});
+
+// ── Routes ──
+const relayRouter = () => require('./lib/relay/router');
+function relayRouteView(r, counts) {
+  return { id: r.id, name: r.name, enabled: r.enabled, builtin: r.builtin, spec: r.spec, destinationIds: r.destinationIds, position: r.position,
+    week: counts[r.id] || { sent: 0, failed: 0, waiting: 0 }, updatedAt: r.updatedAt };
+}
+function relayRoutesView() {
+  const st = relayStore(), since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const counts = st.routeCounts(since);
+  const tpl = require('./lib/relay/template');
+  return {
+    routes: st.listRoutes().map(r => relayRouteView(r, counts)),
+    destinations: st.listDestinations().map(d => ({ id: d.id, name: d.name, type: d.type, enabled: d.enabled })),
+    fields: Object.fromEntries(Object.entries(relayRouter().FIELDS).map(([k, f]) => [k, { label: f.label, values: f.values || null }])),
+    ops: relayRouter().OPS, eventTypes: require('./lib/relay/jamf').EVENT_TYPES, labels: tpl.LABELS,
+    templateFields: tpl.FIELDS, defaults: tpl.DEFAULT,
+    unrouted24h: st.eventCounts().byStatus.unrouted || 0,
+  };
+}
+function relayRouteInput(req, res) {
+  const b = req.body ?? {};
+  const name = String(b.name ?? '').trim().slice(0, 80);
+  if (!name) { res.status(400).json({ error: 'Give the route a name.' }); return null; }
+  let spec;
+  try { spec = relayRouter().cleanSpec(b.spec, { eventTypes: [] }); } catch (err) { res.status(400).json({ error: err.message }); return null; }
+  const known = new Set(relayStore().listDestinations().map(d => d.id));
+  const destinationIds = [...new Set((Array.isArray(b.destinationIds) ? b.destinationIds : []).map(Number))];
+  if (destinationIds.some(id => !known.has(id))) { res.status(400).json({ error: 'A chosen destination no longer exists.' }); return null; }
+  return { name, enabled: b.enabled !== false, spec, destinationIds };
+}
+const relayNeedsOn = (req, res, next) => (relayDbThere() ? next() : res.status(409).json({ error: 'Turn on receiving Jamf webhooks first (Settings › Jamf webhooks).' }));
+
+app.get('/api/admin/relay/routes', requireCan('readSettings'), (req, res) => {
+  if (!relayDbThere()) return res.json({ ...relayRoutesViewEmpty(), off: true });
+  res.json(relayRoutesView());
+});
+function relayRoutesViewEmpty() {
+  const tpl = require('./lib/relay/template');
+  return { routes: [], destinations: [], fields: {}, ops: relayRouter().OPS, eventTypes: require('./lib/relay/jamf').EVENT_TYPES, labels: tpl.LABELS,
+    templateFields: tpl.FIELDS, defaults: tpl.DEFAULT, unrouted24h: 0 };
+}
+app.post('/api/admin/relay/routes', requireCan('configure'), relayNeedsOn, (req, res) => {
+  const r = relayRouteInput(req, res);
+  if (!r) return;
+  const id = relayStore().saveRoute(r);
+  logAccess(req, 'changed', `Made the route "${r.name}" for Jamf events`);
+  res.json({ id, ...relayRoutesView() });
+});
+app.put('/api/admin/relay/routes/:id', requireCan('configure'), relayNeedsOn, (req, res) => {
+  const before = relayStore().getRoute(req.params.id);
+  if (!before) return res.status(404).json({ error: 'That route no longer exists.' });
+  // Turning a route on or off sends only { enabled }.
+  if (Object.keys(req.body ?? {}).join() === 'enabled') {
+    relayStore().saveRoute({ ...before, enabled: req.body.enabled === true, destinationIds: undefined });
+    logAccess(req, 'changed', `${req.body.enabled === true ? 'Turned on' : 'Paused'} the route "${before.name}"`);
+    return res.json(relayRoutesView());
+  }
+  const r = relayRouteInput(req, res);
+  if (!r) return;
+  relayStore().saveRoute({ ...r, id: before.id });
+  logAccess(req, 'changed', `Changed the route "${r.name}" for Jamf events`);
+  res.json(relayRoutesView());
+});
+app.delete('/api/admin/relay/routes/:id', requireCan('configure'), relayNeedsOn, (req, res) => {
+  const before = relayStore().getRoute(req.params.id);
+  if (!before) return res.status(404).json({ error: 'That route no longer exists.' });
+  relayStore().deleteRoute(before.id);
+  logAccess(req, 'changed', `Removed the route "${before.name}"`);
+  res.json(relayRoutesView());
+});
+app.put('/api/admin/relay/routes-order', requireCan('configure'), relayNeedsOn, (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number) : [];
+  const known = relayStore().listRoutes().map(r => r.id);
+  if (ids.length !== known.length || !known.every(id => ids.includes(id))) return res.status(400).json({ error: 'Send every route id, in the new order.' });
+  relayStore().orderRoutes(ids);
+  res.json(relayRoutesView());
+});
+
+// The editor's preview: the message for an event (the one asked for, else the
+// latest that matches), and how many events of the last 7 days would have matched.
+app.post('/api/admin/relay/routes/preview', requireCan('configure'), relayNeedsOn, async (req, res) => {
+  const b = req.body ?? {};
+  let spec;
+  try { spec = relayRouter().cleanSpec(b.spec, {}); } catch (err) { return res.status(400).json({ error: err.message }); }
+  const st = relayStore(), since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const recent = st.listEvents({ since, limit: 5000, max: 5000 }).rows;
+  const hits = recent.filter(e => relayRouter().matches(spec, e));
+  let e = b.eventId ? st.getEvent(String(b.eventId)) : null;
+  e ||= hits[0] || null;
+  if (!e) return res.json({ matches7d: hits.length, scanned: recent.length, event: null, message: null });
+  const msg = await relayRouter().message(spec, e, relayMessageSettings());
+  res.json({ matches7d: hits.length, scanned: recent.length, sample: hits.slice(0, 5).map(x => ({ publicId: x.publicId, type: x.type, subject: x.subject, receivedAt: x.receivedAt })),
+    event: { publicId: e.publicId, type: e.type, subject: e.subject, receivedAt: e.receivedAt, matches: relayRouter().matches(spec, e) }, message: msg });
+});
+
+// Send a test: the route's message for its latest matching event (or a made-up one) to each of its destinations, now.
+app.post('/api/admin/relay/routes/:id/test', requireCan('configure'), relayNeedsOn, async (req, res) => {
+  const r = relayStore().getRoute(req.params.id);
+  if (!r) return res.status(404).json({ error: 'That route no longer exists.' });
+  const e = relayStore().listEvents({ limit: 500 }).rows.find(x => relayRouter().matches(r.spec, x)) || relaySampleEvent(r.spec.events[0]);
+  const msg = await relayRouter().message(r.spec, e, relayMessageSettings());
+  msg.title = `Test: ${msg.title}`;
+  const results = [];
+  for (const id of r.destinationIds) {
+    const d = relayStore().getDestination(id);
+    if (!d) continue;
+    results.push({ destinationId: id, name: d.name, ...(await relayTrySend(d, msg)) });
+  }
+  logAccess(req, 'changed', `Sent a test message for the route "${r.name}"`);
+  res.json({ results });
+});
+function relaySampleEvent(type = 'ComputerPolicyFinished') {
+  const t = type === '*' ? 'ComputerPolicyFinished' : type;
+  return { id: 0, publicId: 'evt_test', type: t, outcome: 'failure', subject: 'Test Mac', serial: 'C02TEST000', deviceKind: 'computer', deviceId: null,
+    receivedAt: Date.now(), eventTime: Date.now(), status: 'new', raw: '{}',
+    normalized: { policy: { id: '1' }, known: { inMDMLens: false } } };
+}
+async function relayTrySend(d, msg) {
+  const lib = require('./lib/relay/destinations');
+  const secrets = lib.TYPES[d.type]?.secret ? relaySecretsOf(d) : null;
+  if (lib.TYPES[d.type]?.secret && !secrets) return { ok: false, error: 'Its secrets could not be decrypted: the encryption key is missing or different. Enter them again.' };
+  try {
+    const r = await lib.send(d, secrets, msg, { smtp: notifySettings().smtp, privateHosts: relaySettings().privateHosts });
+    return { ok: true, status: r.status ?? null, ms: r.ms ?? null };
+  } catch (err) { return { ok: false, status: err.status ?? null, error: err.message }; }
+}
+
+// ── Destinations ──
+function relayDestinationsView() {
+  const lib = require('./lib/relay/destinations'), st = relayStore();
+  const health = st.destinationHealth();
+  const routes = st.listRoutes();
+  return {
+    destinations: st.listDestinations().map(d => ({
+      ...lib.view(d, relaySecretsOf(d)), secretUnreadable: !!d.secrets && !relaySecretsOf(d),
+      health: health[d.id] || { waiting: 0, held: 0, sent7: 0, failed7: 0, last: null },
+      routes: routes.filter(r => r.destinationIds.includes(d.id)).map(r => ({ id: r.id, name: r.name })),
+    })),
+    types: lib.TYPES, keyReady: !!SECRET_KEY, smtpReady: notifyLib().emailReady(notifySettings()),
+    privateHosts: relaySettings().privateHosts, timeZone: notifySettings().timeZone, dashboardUrl: notifySettings().dashboardUrl,
+  };
+}
+app.get('/api/admin/relay/destinations', requireCan('readSettings'), (req, res) => {
+  if (!relayDbThere()) {
+    const lib = require('./lib/relay/destinations');
+    return res.json({ off: true, destinations: [], types: lib.TYPES, keyReady: !!SECRET_KEY, smtpReady: notifyLib().emailReady(notifySettings()), privateHosts: relaySettings().privateHosts });
+  }
+  res.json(relayDestinationsView());
+});
+function relayDestinationSave(req, res, before) {
+  const lib = require('./lib/relay/destinations');
+  const b = req.body ?? {};
+  const name = String(b.name ?? '').trim().slice(0, 80);
+  if (!name) return res.status(400).json({ error: 'Give the destination a name.' });
+  const type = before ? before.type : String(b.type || '');
+  let cleaned;
+  try { cleaned = lib.clean(type, b, before ? relaySecretsOf(before) : null); } catch (err) { return res.status(400).json({ error: err.message }); }
+  if (cleaned.secrets && !SECRET_KEY) {
+    return res.status(409).json({ error: 'Set up the encryption key first: webhook addresses and tokens are saved encrypted (SETUP.md, "Encryption key for stored secrets").' });
+  }
+  const st = relayStore();
+  const enabled = b.enabled === undefined ? (before ? before.enabled : true) : b.enabled === true;
+  const id = st.saveDestination({ id: before?.id, name, type, settings: cleaned.settings, secrets: before?.secrets ?? null, enabled });
+  st.saveDestination({ id, name, type, settings: cleaned.settings, secrets: relaySeal(id, cleaned.secrets), enabled });
+  if (enabled && before && !before.enabled) st.releaseHeld(id);
+  logAccess(req, 'changed', `${before ? 'Changed' : 'Added'} the ${lib.TYPES[type].label} destination "${name}"`);
+  res.json({ id, ...relayDestinationsView() });
+}
+app.post('/api/admin/relay/destinations', requireCan('configure'), relayNeedsOn, (req, res) => relayDestinationSave(req, res, null));
+app.put('/api/admin/relay/destinations/:id', requireCan('configure'), relayNeedsOn, (req, res) => {
+  const before = relayStore().getDestination(req.params.id);
+  if (!before) return res.status(404).json({ error: 'That destination no longer exists.' });
+  // Turning a destination on or off sends only { enabled }.
+  if (Object.keys(req.body ?? {}).join() === 'enabled') {
+    const on = req.body.enabled === true;
+    relayStore().saveDestination({ ...before, enabled: on });
+    if (on) relayStore().releaseHeld(before.id);
+    logAccess(req, 'changed', `${on ? 'Turned on' : 'Paused'} the destination "${before.name}"`);
+    if (on) setImmediate(() => relayWorker().tick());
+    return res.json(relayDestinationsView());
+  }
+  relayDestinationSave(req, res, before);
+});
+app.delete('/api/admin/relay/destinations/:id', requireCan('configure'), relayNeedsOn, (req, res) => {
+  const before = relayStore().getDestination(req.params.id);
+  if (!before) return res.status(404).json({ error: 'That destination no longer exists.' });
+  relayStore().deleteDestination(before.id);
+  logAccess(req, 'changed', `Removed the destination "${before.name}"`);
+  res.json(relayDestinationsView());
+});
+app.post('/api/admin/relay/destinations/:id/test', requireCan('configure'), relayNeedsOn, async (req, res) => {
+  const d = relayStore().getDestination(req.params.id);
+  if (!d) return res.status(404).json({ error: 'That destination no longer exists.' });
+  const org = displaySettings().orgName || 'MDMLens', base = notifySettings().dashboardUrl;
+  const msg = { title: `${org} · MDMLens test`, body: `This is a test message for the destination "${d.name}". It is set up correctly.`, importance: 'normal',
+    links: base ? [{ title: 'Open MDMLens', url: base }] : [], data: { test: true } };
+  const r = await relayTrySend(d, msg);
+  logAccess(req, 'changed', `Sent a test message to the destination "${d.name}"`);
+  res.status(r.ok ? 200 : 502).json(r.ok ? r : { ...r, error: `Not sent: ${r.error}` });
 });
 
 // ── Errors ───────────────────────────────────────────────────────────────────
@@ -3651,7 +3947,9 @@ function relayStarted() {
     console.log(`[relay] On. ${c.total} event${c.total === 1 ? '' : 's'} received in the last 24 hours. ${keys ? '' : 'No key yet: make one in Settings before pointing Jamf Pro here.'}`.trim());
   } catch (err) { console.error('[relay] Could not open relay.db:', err.message); }
   if (process.env.RELAY_JAMF_IPS !== 'off') setTimeout(() => relayJamfIps().refresh(), RELAY_IPS_FIRST_MS).unref();
+  relayWorker().start(RELAY_TICK_MS);
 }
+const RELAY_TICK_MS = testMs('RELAY_TICK_MS', 5000);
 if (relayOn()) relayStarted();
 
 settleJamfCertificate().catch(err => console.warn('[jamf] certificate check failed:', err.message));

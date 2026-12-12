@@ -177,3 +177,88 @@ describe('server: Jamf webhooks behind Cloudflare and a trusted proxy', () => {
     } finally { await server.stop(); }
   });
 });
+
+describe('server: routes and destinations', () => {
+  const KEY = require('crypto').randomBytes(32).toString('base64');
+  let server, receiver, got = [];
+  before(async () => {
+    receiver = require('http').createServer((req, res) => { let b = ''; req.on('data', c => { b += c; }); req.on('end', () => { got.push({ headers: req.headers, body: b }); res.end('ok'); }); });
+    await new Promise(r => receiver.listen(0, '127.0.0.1', r));
+    server = await start(dataDir({ relay: { enabled: true } }), { MDMLENS_SECRET_KEY: KEY, RELAY_TICK_MS: '100' });
+    await owner(server);
+  });
+  after(async () => { await server.stop(); await new Promise(r => receiver.close(r)); });
+
+  test('a webhook that matches a route reaches its destination; the secret is never shown or stored in the clear', async () => {
+    const target = `http://127.0.0.1:${receiver.address().port}/hook?token=very-secret-part`;
+    // On the local network: refused until its host is allowed.
+    let made = await api(server, 'POST', '/api/admin/relay/destinations', { name: 'Help desk', type: 'http', url: target, headerName: 'X-Desk', headerValue: 'desk-secret' });
+    assert.equal(made.status, 200, made.text);
+    const destId = made.json.id;
+    const test1 = await api(server, 'POST', `/api/admin/relay/destinations/${destId}/test`);
+    assert.equal(test1.status, 502);
+    assert.match(test1.json.error, /Destinations on your network/);
+    assert.equal((await api(server, 'PUT', '/api/admin/relay', { privateHosts: ['127.0.0.1'] })).status, 200);
+    assert.equal((await api(server, 'POST', `/api/admin/relay/destinations/${destId}/test`)).status, 200);
+    assert.equal(got.at(-1).headers['x-desk'], 'desk-secret');
+
+    const list = await api(server, 'GET', '/api/admin/relay/destinations');
+    assert.ok(!list.text.includes('very-secret-part') && !list.text.includes('desk-secret'));
+    assert.equal(list.json.destinations[0].where, `POST 127.0.0.1:${receiver.address().port} · X-Desk header`);
+    const db = fs.readFileSync(path.join(server.dir, 'relay.db'));
+    assert.ok(!db.includes('very-secret-part') && !db.includes('desk-secret'));
+
+    const route = await api(server, 'POST', '/api/admin/relay/routes', { name: 'Failed policies', destinationIds: [destId],
+      spec: { events: ['ComputerPolicyFinished'], conditions: [{ field: 'outcome', op: 'is', value: 'failure' }], title: 'Failed on {{ device.name }}' } });
+    assert.equal(route.status, 200, route.text);
+    assert.equal(route.json.routes.length, 1);
+
+    const { key } = (await api(server, 'POST', '/api/admin/relay/keys')).json;
+    const before = got.length;
+    await hook(server, { key, event: { computer: { jssID: 11, deviceName: 'Lab Mac', serialNumber: 'C02XYZ' }, policyId: 3, successful: false } });
+    await hook(server, { key, event: { computer: { jssID: 11, deviceName: 'Lab Mac', serialNumber: 'C02XYZ' }, policyId: 3, successful: true } });
+    await waitFor(async () => got.length > before, 'the message');
+    const sent = JSON.parse(got.at(-1).body);
+    assert.equal(sent.title, 'Failed on Lab Mac');
+    assert.equal(sent.event.type, 'ComputerPolicyFinished');
+    const ev = await waitFor(async () => {
+      const rows = (await api(server, 'GET', '/api/admin/relay/events')).json.rows;
+      return rows.find(r => r.outcome === 'failure' && r.status === 'delivered') && rows;
+    }, 'delivered status');
+    assert.equal(ev.find(r => r.outcome === 'success').status, 'unrouted');
+    assert.equal(ev.find(r => r.outcome === 'failure').deliveries[0].destinationName, 'Help desk');
+
+    // The preview counts the week's matches and renders the latest.
+    const pv = await api(server, 'POST', '/api/admin/relay/routes/preview', { spec: { events: ['ComputerPolicyFinished'], conditions: [{ field: 'outcome', op: 'is', value: 'failure' }] } });
+    assert.equal(pv.json.matches7d, 1);
+    assert.equal(pv.json.message.title, 'Policy failed: Lab Mac');
+    assert.equal((await api(server, 'POST', '/api/admin/relay/routes/preview', { spec: { events: ['X'], title: '{% if %}' } })).status, 400);
+
+    // Send again re-queues a delivered event's nothing, and routes an unrouted one again (still nothing matches).
+    const ok = ev.find(r => r.outcome === 'success');
+    assert.deepEqual((await api(server, 'POST', `/api/admin/relay/events/${ok.publicId}/resend`)).json.routed, { routes: 0, deliveries: 0, limited: 0 });
+
+    // The device page's card.
+    const card = await api(server, 'GET', '/api/relay/device-events?kind=computer&id=11');
+    assert.equal(card.json.total, 2);
+    assert.equal(card.json.rows[0].known.name, 'Lab Mac');
+    assert.ok(!('raw' in card.json.rows[0]));
+
+    // Removing a destination it uses leaves the route with none.
+    assert.equal((await api(server, 'DELETE', `/api/admin/relay/destinations/${destId}`)).status, 200);
+    assert.deepEqual((await api(server, 'GET', '/api/admin/relay/routes')).json.routes[0].destinationIds, []);
+  });
+});
+
+describe('server: destinations need the encryption key', () => {
+  test('without a key, a webhook destination is refused with a pointer to the guide; email is fine', async () => {
+    const server = await start(dataDir({ relay: { enabled: true } }));
+    try {
+      await owner(server);
+      const r = await api(server, 'POST', '/api/admin/relay/destinations', { name: 'Slack', type: 'slack', url: 'https://hooks.slack.com/services/x' });
+      assert.equal(r.status, 409);
+      assert.match(r.json.error, /encryption key/);
+      assert.equal((await api(server, 'POST', '/api/admin/relay/destinations', { name: 'IT', type: 'email', to: 'it@example.org' })).status, 200);
+    } finally { await server.stop(); }
+  });
+});
