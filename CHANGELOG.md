@@ -38,6 +38,13 @@ All notable changes to MDMLens are listed here. Versions follow
   normal or high importance. Messages that can't be sent are tried again after
   1, 5, 15, 60 and 240 minutes; a destination can be paused and its messages
   held. Destinations on the local network must be listed first.
+- **MDMLens alerts through routes**: the Needs attention alerts are an event
+  ("MDMLens alert") that routes can send anywhere, picked by alert or only when
+  new. Alert delivery keeps working as before.
+- **Quiet hours** per route (normal messages wait; high importance goes at once)
+  and **Collect into one message** every N minutes.
+- **Pushover** and **PagerDuty** (Events API v2) destinations; HTTP destinations
+  can have their own JSON body (Liquid). **Export CSV** on the Event log.
 - **Settings › Webhooks and alerts**: Jamf webhooks (on/off, keys, Jamf Cloud's
   addresses), Event log (filters, each event with what Jamf Pro sent and every
   message, Send again), Routes and Destinations (Send test). Home lists Jamf

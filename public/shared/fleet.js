@@ -1362,7 +1362,7 @@ const JAMF_EVENT_LABELS = {
   MobileDeviceInventoryCompleted: 'Mobile device inventory', MobileDevicePushSent: 'Push sent', MobileDeviceUnEnrolled: 'Mobile device unenrolled',
   PatchSoftwareTitleUpdated: 'New version available', PushSent: 'Push sent', RestAPIOperation: 'Jamf Pro API change', SCEPChallenge: 'SCEP challenge',
   SmartGroupComputerMembershipChange: 'Smart group changed (computers)', SmartGroupMobileDeviceMembershipChange: 'Smart group changed (mobile)',
-  SmartGroupUserMembershipChange: 'Smart group changed (users)', MDMLensAlert: 'Needs attention',
+  SmartGroupUserMembershipChange: 'Smart group changed (users)', MDMLensAlert: 'MDMLens alert',
 };
 const JAMF_EVENT_FAILED = { ComputerPolicyFinished: 'Policy failed', ComputerPatchPolicyCompleted: 'Patch policy failed', MobileDeviceCommandCompleted: 'Command failed' };
 /** "Policy failed", "Computer checked in"; an unknown type is split into words. */

@@ -854,7 +854,9 @@ press **Send test**.
 | Microsoft Teams | Workflows webhook address | Teams: the channel's ⋯ › Workflows › "Send webhook alerts to a channel" (the old Office 365 connectors are retired) |
 | Discord | Webhook address (`https://discord.com/api/webhooks/…`) | Channel settings › Integrations › Webhooks › New Webhook › Copy URL |
 | ntfy | Server, topic, access token (if the topic is protected) | Your ntfy server; see below |
-| HTTP | Address, optional header name and value | Any service that takes a JSON POST: `{ title, body, importance, links, event }` |
+| Pushover | Application API token, user or group key, devices (optional) | pushover.net › Your Applications › Create an Application; the user key is on your dashboard |
+| PagerDuty | Integration key, region (US or EU) | The service › Integrations › Add › Events API v2. High importance is severity critical, normal is warning; one incident per event |
+| HTTP | Address, optional header name and value, optional JSON body | Any service that takes a JSON POST: `{ title, body, importance, links, event }`, or your own body (below) |
 
 **A destination on your own network** (a self-hosted ntfy, an internal help
 desk): MDMLens refuses to send to the server itself or the local network, so a
@@ -877,8 +879,15 @@ Settings › Destinations › **Destinations on your network** (for example
    message from your server, so the phone must be able to reach your server, on
    your network or through a VPN. Away from both, the phone gets nothing.
 
-High-importance messages ring on ntfy (priority 4), add `@here` in Slack (can be
-turned off per destination) and show the title in red in Teams.
+High-importance messages ring on ntfy (priority 4) and Pushover (priority 1), add
+`@here` in Slack (can be turned off per destination), show the title in red in
+Teams and open a critical incident in PagerDuty.
+
+**Your own JSON body (HTTP).** Leave it empty for the standard body. Otherwise
+write it in Liquid with `title`, `body`, `importance`, `links`, `event` and `org`;
+put text in with the `json` filter so it is quoted, for example
+`{"text": {{ title | json }}, "priority": {{ importance | json }}, "serial": {{ event.serial | json }}}`.
+It is tried on a sample message when saved, and refused if it isn't valid JSON.
 
 **Routes** (Settings › Routes › New route):
 
@@ -895,9 +904,22 @@ turned off per destination) and show the title in red in Teams.
    `device.jamf_link`, `policy.id`, `group.name`, `patch.title` and more (Insert a
    field); everything Jamf Pro sent is under `jamf`, e.g. `{{ jamf.event.policyId }}`.
    Times: `{{ event.time | date: "%b %-d, %-I:%M %p" }}`.
-3. **Send to**: the destinations, the importance, and **At most** N messages per
-   M minutes, per device or for the whole route (so a policy failing in a loop
-   sends once).
+3. **Send to**: the destinations, the importance, and:
+   - **At most** N messages per M minutes, per device or for the whole route (so
+     a policy failing in a loop sends once).
+   - **Quiet hours**, e.g. 22:00 to 07:00 in the time zone of Alert delivery:
+     normal messages wait until the end; high-importance ones go at once.
+   - **Collect into one message** every N minutes: the first match starts the
+     clock, and everything that matches until then goes as one message, one line
+     per event, with a link to the event log.
+
+"Every Jamf event" is every webhook from Jamf Pro. **MDMLens alerts** (the
+Needs attention list) are an event of their own, "MDMLens alert": a route for it
+gets one event each time an alert appears or rises past its bar (Alert
+delivery's rules for how big a rise is news, and its turned-off alerts, apply).
+Conditions pick alerts by name, or only new ones. What is open when the first
+such route is made is taken as the starting point and not sent. Alert delivery's
+own email and chat notices carry on as before; use one or the other per channel.
 
 Every route that matches an event sends its own message. An event no route
 matches is kept in the Event log and sent nowhere.
@@ -907,6 +929,8 @@ after 1, 5, 15, 60 and 240 minutes (a `Retry-After` is honoured); anything else
 (a 404 for a deleted webhook, a refused address) stops at once. Failed messages
 show in the Event log under **Problems**, on the destination, and on Home under
 Needs attention; **Send again** on the event or the message queues it again.
+**Export CSV** on the Event log downloads what the filters show (up to 10,000
+events); the download is noted in the access history.
 **Pause** on a destination holds its messages until it is turned back on.
 
 **What is kept.** Check-ins, inventory and push events 3 days; every other event

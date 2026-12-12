@@ -244,6 +244,26 @@ describe('server: routes and destinations', () => {
     assert.equal(card.json.rows[0].known.name, 'Lab Mac');
     assert.ok(!('raw' in card.json.rows[0]));
 
+    // The event log as CSV, with the filters on screen; the export is in the access history.
+    const csv = await fetch(`${server.base}/api/admin/relay/events?format=csv&status=delivered`, { headers: { Cookie: server.cookie } });
+    assert.equal(csv.status, 200);
+    assert.match(csv.headers.get('content-disposition'), /attachment; filename="MDMLens-events-\d{4}-\d\d-\d\d\.csv"/);
+    const csvLines = (await csv.text()).trim().split('\r\n');
+    assert.equal(csvLines[0], 'Received,Event,Type,Device or subject,Serial number,Site,Status,Sent to,ID');
+    assert.equal(csvLines.length, 2);
+    assert.match(csvLines[1], /,Policy failed,ComputerPolicyFinished,Lab Mac,C02XYZ,.*,delivered,Failed policies → Help desk \(delivered\),evt_/);
+
+    // Routes can wait for quiet hours, collect, and choose MDMLens alerts by name.
+    const rv = await api(server, 'GET', '/api/admin/relay/routes');
+    assert.ok(rv.json.eventTypes.includes('MDMLensAlert'));
+    assert.ok(rv.json.fields.alert && rv.json.fields.alertChange);
+    const r2 = await api(server, 'PUT', `/api/admin/relay/routes/${route.json.id}`, { name: 'Failed policies', destinationIds: [destId],
+      spec: { events: ['ComputerPolicyFinished', 'MDMLensAlert'], quiet: { from: '22:00', to: '07:00' }, collect: { minutes: 15 } } });
+    assert.equal(r2.status, 200, r2.text);
+    const saved = r2.json.routes.find(r => r.id === route.json.id).spec;
+    assert.deepEqual([saved.quiet, saved.collect], [{ from: '22:00', to: '07:00' }, { minutes: 15 }]);
+    assert.equal((await api(server, 'POST', `/api/admin/relay/routes/${route.json.id}/test`)).status, 200);
+
     // Removing a destination it uses leaves the route with none.
     assert.equal((await api(server, 'DELETE', `/api/admin/relay/destinations/${destId}`)).status, 200);
     assert.deepEqual((await api(server, 'GET', '/api/admin/relay/routes')).json.routes[0].destinationIds, []);
@@ -259,6 +279,33 @@ describe('server: destinations need the encryption key', () => {
       assert.equal(r.status, 409);
       assert.match(r.json.error, /encryption key/);
       assert.equal((await api(server, 'POST', '/api/admin/relay/destinations', { name: 'IT', type: 'email', to: 'it@example.org' })).status, 200);
+    } finally { await server.stop(); }
+  });
+});
+
+describe('server: MDMLens alerts through routes', () => {
+  test('a route for MDMLens alerts gets an event when an alert is new, and the notifier keeps its levels', async () => {
+    const dir = dataDir({ relay: { enabled: true } });
+    fs.writeFileSync(path.join(dir, 'cache', 'mobile.json'), JSON.stringify({ v: CACHE_VERSION, ts: Date.now(), data: [] }));
+    // As if routes had already looked once, when nothing was open.
+    fs.writeFileSync(path.join(dir, 'notifications.json'), JSON.stringify({ v: 1, schedules: {}, alerts: { events: { baseline: true, levels: {}, toldAt: {} } } }));
+    const server = await start(dir, { NOTIFY_SETTLE_MS: '50', RELAY_TICK_MS: '100' });
+    try {
+      await owner(server);
+      const d = await api(server, 'POST', '/api/admin/relay/destinations', { name: 'IT', type: 'email', to: 'it@example.org' });
+      assert.equal(d.status, 200, d.text);
+      const r = await api(server, 'POST', '/api/admin/relay/routes', { name: 'Alerts', destinationIds: [d.json.id],
+        spec: { events: ['MDMLensAlert'], conditions: [{ field: 'alert', op: 'is', value: 'unmanaged-computers' }] } });
+      assert.equal(r.status, 200, r.text);
+      assert.equal(r.json.fields.alert.names['unmanaged-computers'], 'Unmanaged computers');
+      const ev = await waitFor(async () => (await api(server, 'GET', '/api/admin/relay/events?type=MDMLensAlert')).json.rows[0], 'the alert event');
+      assert.equal(ev.subject, '1 computer is unmanaged');
+      assert.equal(ev.source, 'mdmlens');
+      assert.equal(ev.normalized.alert.change, 'new');
+      assert.equal(ev.deliveries[0].routeName, 'Alerts');
+      const st = JSON.parse(fs.readFileSync(path.join(dir, 'notifications.json'), 'utf8')).alerts.events;
+      assert.equal(st.levels['unmanaged-computers'], 1);
+      assert.match(server.output, /\[relay\] 1 alert new or risen; 1 message queued/);
     } finally { await server.stop(); }
   });
 });

@@ -1839,3 +1839,32 @@ describe('the Apple security feed, end to end: snapshot, dashboard and alert rul
     await until(() => /the rule for the alert exploited-computers to email only/.test(logged()), 'the change in the access history');
   });
 });
+
+describe('alerts as events for the relay routes', () => {
+  test('the first look only takes note; new and risen alerts go to the routes; nothing while no route wants them', async () => {
+    const dataDir = fs.mkdtempSync(path.join(scratch, 'alert-events-'));
+    let alerts = [], wanted = true;
+    const got = [];
+    const n = N.create({
+      dataDir, now: () => at('2026-11-23T09:00:00Z'), log: { log() {}, warn() {} },
+      getSettings: () => N.readSettings({ timeZone: 'UTC', dashboardUrl: 'https://mdmlens.example.org' }),
+      getAlerts: async () => ({ alerts, disabled: ['sip-off'] }),
+      alertEvents: { wanted: () => wanted, send: async changes => { got.push(...changes); } },
+    });
+    alerts = [alertOf('unmanaged-computers', 3, '3 computers are unmanaged')];
+    await n.checkAlerts();
+    assert.equal(got.length, 0, 'what is open when routes start asking is not news');
+    alerts = [alertOf('unmanaged-computers', 30, '30 computers are unmanaged'), alertOf('bootstrap-token', 2, '2 computers have no Bootstrap token escrowed'), alertOf('sip-off', 4)];
+    await n.checkAlerts();
+    assert.deepEqual(got.map(c => [c.id, c.kind, c.n, c.was]), [['unmanaged-computers', 'up', 30, 3], ['bootstrap-token', 'new', 2, 0]]);
+    assert.equal(got[0].link, 'https://mdmlens.example.org/#/computers?filter=unmanaged-computers');
+    assert.equal(got[0].words, 'up 27 since the last notice, was 3');
+    // No route wants alerts: nothing is looked at, and a route made later starts afresh.
+    wanted = false; got.length = 0;
+    alerts = [alertOf('unmanaged-computers', 300)];
+    await n.checkAlerts();
+    wanted = true;
+    await n.checkAlerts();
+    assert.equal(got.length, 0);
+  });
+});

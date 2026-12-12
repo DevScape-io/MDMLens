@@ -252,3 +252,110 @@ describe('destinations', () => {
     });
   });
 });
+
+describe('phase 5: quiet hours, collecting, alerts, Pushover, PagerDuty, JSON bodies', () => {
+  test('quiet hours: inside the window gives its end, in the time zone; across midnight too', () => {
+    const tz = 'America/Chicago';             // T0 = 9:00 AM there
+    assert.equal(router.quietEnd({ from: '08:00', to: '10:00' }, T0, tz), Date.parse('2026-12-12T16:00:00Z'));
+    assert.equal(router.quietEnd({ from: '10:00', to: '12:00' }, T0, tz), null);
+    assert.equal(router.quietEnd({ from: '22:00', to: '07:00' }, Date.parse('2026-12-13T05:00:00Z'), tz), Date.parse('2026-12-13T13:00:00Z'));   // 11 PM
+    assert.equal(router.quietEnd({ from: '22:00', to: '07:00' }, Date.parse('2026-12-13T09:00:00Z'), tz), Date.parse('2026-12-13T13:00:00Z'));   // 3 AM
+    assert.throws(() => router.cleanSpec({ events: ['ComputerAdded'], quiet: { from: '22:00', to: '22:00' } }), /different times/);
+    assert.throws(() => router.cleanSpec({ events: ['ComputerAdded'], quiet: { from: '25:00', to: '07:00' } }), /two times/);
+    assert.throws(() => router.cleanSpec({ events: ['ComputerAdded'], collect: { minutes: 0.5 } }), /1 minute to 24 hours/);
+  });
+
+  test('quiet hours hold normal messages until they end; high importance goes at once', async () => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    const d = st.saveDestination({ name: 'A', type: 'http', settings: {}, secrets: 'x' });
+    st.saveRoute({ name: 'Quiet', spec: router.cleanSpec({ events: ['*'], quiet: { from: '08:00', to: '10:00' } }), destinationIds: [d] });
+    st.saveRoute({ name: 'Loud', spec: router.cleanSpec({ events: ['*'], importance: 'high', quiet: { from: '08:00', to: '10:00' } }), destinationIds: [d] });
+    const e = event(st);
+    await router.routeEvent(e, { store: st, settings, now: () => T0 });
+    const [q, l] = st.deliveriesFor(e.id);
+    assert.equal(q.nextAttemptAt, Date.parse('2026-12-12T16:00:00Z'));
+    assert.equal(l.nextAttemptAt, T0);
+    assert.equal(st.dueDeliveries(T0).length, 1);
+    st.close();
+  });
+
+  test('collecting: events in the window go as one message; each event shows how it went', async () => {
+    let t = T0;
+    const st = storeLib.open({ dataDir: tmp(), now: () => t });
+    const d = st.saveDestination({ name: 'Chat', type: 'http', settings: {}, secrets: 'x' });
+    st.saveRoute({ name: 'Enrollments', spec: router.cleanSpec({ events: ['*'], collect: { minutes: 15 } }), destinationIds: [d] });
+    const evs = [];
+    for (let i = 0; i < 3; i++) {
+      evs.push(event(st, { subject: `Mac ${i}`, deviceId: String(i) }));
+      await router.routeEvent(evs[i], { store: st, settings, now: () => t });
+      t += 60000;
+    }
+    const rows = evs.map(e => st.deliveriesFor(e.id)[0]);
+    assert.deepEqual(rows.map(r => r.status), ['queued', 'collected', 'collected']);
+    assert.ok(rows.every(r => r.batchId === rows[0].id));
+    assert.equal(st.settleEvent(evs[2].id), 'queued');
+    const sent = [];
+    const w = workerLib.create({ store: st, now: () => t, log: { warn() {}, error() {} }, secretsOf: () => ({ url: 'x' }), env: () => ({}),
+      send: async (dest, s, msg) => { sent.push(msg); return { status: 200, ms: 1 }; } });
+    assert.equal(await w.tick(), 0, 'nothing goes before the window ends');
+    t = T0 + 15 * 60000;
+    assert.equal(await w.tick(), 1);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].title, 'Enrollments: 3 events');
+    assert.deepEqual(sent[0].body.split('\n'), ['• Policy failed: Mac 0', '• Policy failed: Mac 1', '• Policy failed: Mac 2']);
+    assert.deepEqual(sent[0].links, [{ title: 'Open the event log', url: 'https://mdmlens.example.org/#/settings/events' }]);
+    assert.equal(sent[0].data.collected.length, 3);
+    assert.deepEqual(evs.map(e => st.getEventById(e.id).status), ['delivered', 'delivered', 'delivered']);
+    // The window has closed: the next event starts a new batch.
+    const late = event(st, { subject: 'Mac 9' });
+    await router.routeEvent(late, { store: st, settings, now: () => t });
+    assert.equal(st.deliveriesFor(late.id)[0].status, 'queued');
+    // Send again on a member sends it on its own.
+    st.requeue(rows[1].id, t);
+    assert.equal(st.getDelivery(rows[1].id).batchId, null);
+    st.close();
+  });
+
+  test('"Every Jamf event" leaves MDMLens alerts out; an alert route picks them by name', async () => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    const alert = { id: 'unmanaged-computers', name: 'Unmanaged computers', title: '30 computers are unmanaged', count: 30, was: 3, change: 'up',
+      changeWords: 'Up 27 since the last notice, was 3', note: null, link: 'https://mdmlens.example.org/#/computers?filter=unmanaged' };
+    const { id } = st.addEvent({ source: 'mdmlens', type: 'MDMLensAlert', subject: alert.title, raw: JSON.stringify({ alert }), normalized: { alert } });
+    const e = st.getEventById(id);
+    assert.equal(router.matches(router.cleanSpec({ events: ['*'] }), e), false);
+    assert.equal(router.matches(router.cleanSpec({ events: ['MDMLensAlert'], conditions: [{ field: 'alert', op: 'one_of', value: ['unmanaged-computers'] }, { field: 'alertChange', op: 'is', value: 'up' }] }), e), true);
+    const m = await router.message(router.cleanSpec({ events: ['MDMLensAlert'] }), e, settings());
+    assert.equal(m.title, 'MDMLens alert: 30 computers are unmanaged');
+    assert.equal(m.body.split('\n')[0], 'Up 27 since the last notice, was 3.');
+    assert.deepEqual(m.links, [{ title: 'Open the list', url: alert.link }]);
+    st.close();
+  });
+
+  test('Pushover and PagerDuty: checked, and sent in their formats', () => {
+    const k30 = 'a'.repeat(30);
+    assert.throws(() => dests.clean('pushover', { token: 'short', user: k30 }), /API token/);
+    const p = dests.clean('pushover', { token: k30, user: 'b'.repeat(30), device: 'iphone, ipad' });
+    assert.deepEqual(p, { settings: { device: 'iphone,ipad' }, secrets: { token: k30, user: 'b'.repeat(30) } });
+    assert.deepEqual(dests.clean('pushover', {}, p.secrets).secrets, p.secrets, 'empty keeps the saved keys');
+    const msg = { title: 'Policy failed: Lab Mac', body: 'North', importance: 'high', links: [{ title: 'Open in MDMLens', url: 'https://m.example.org/#/computers/1' }], data: { id: 'evt_1' } };
+    const po = dests.FORMAT.pushover(msg, { settings: p.settings }, p.secrets);
+    assert.deepEqual([po.priority, po.url, po.url_title, po.device, po.message], [1, 'https://m.example.org/#/computers/1', 'Open in MDMLens', 'iphone,ipad', 'North']);
+    assert.throws(() => dests.clean('pagerduty', { routingKey: 'x' }), /integration key/);
+    const pd = dests.clean('pagerduty', { routingKey: 'c'.repeat(32), region: 'eu' });
+    assert.deepEqual(pd.settings, { region: 'eu' });
+    const body = dests.FORMAT.pagerduty(msg, { settings: pd.settings }, pd.secrets);
+    assert.equal(body.routing_key, 'c'.repeat(32));
+    assert.equal(body.dedup_key, 'mdmlens-evt_1');
+    assert.deepEqual([body.payload.severity, body.payload.summary, body.payload.source], ['critical', 'Policy failed: Lab Mac', 'MDMLens']);
+    assert.equal(dests.FORMAT.pagerduty({ ...msg, importance: 'normal' }, { settings: {} }, pd.secrets).payload.severity, 'warning');
+    assert.match(dests.view({ type: 'pagerduty', settings: pd.settings }, pd.secrets).where, /events\.eu\.pagerduty\.com/);
+  });
+
+  test('an HTTP destination with its own JSON body', () => {
+    const c = dests.clean('http', { url: 'https://hooks.example.org/x', body: '{"text": {{ title | json }}, "high": {{ importance | json }}, "id": {{ event.id | json }}}' });
+    const out = dests.FORMAT.http({ title: 'A "quoted" title', body: 'b', importance: 'high', links: [], data: { id: 'evt_9' } }, { settings: c.settings });
+    assert.deepEqual(out, { text: 'A "quoted" title', high: 'high', id: 'evt_9' });
+    assert.throws(() => dests.clean('http', { url: 'https://hooks.example.org/x', body: '{"text": {{ title }}}' }), /not valid JSON/);
+    assert.deepEqual(dests.clean('http', { url: 'https://hooks.example.org/x', body: '  ' }).settings, {});
+  });
+});

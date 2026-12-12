@@ -3202,6 +3202,7 @@ function notifier() {
   return (notifierMemo ||= notifyLib().create({
     dataDir: DATA_DIR, getSettings: notifySettings, orgName: orgLabel,
     makeReport: scheduledReport, getAlerts: currentAlerts,
+    alertEvents: { wanted: relayAlertsWanted, send: relayAlertEvents },
   }));
 }
 // Everything the Notifications section shows: the settings, and each schedule
@@ -3337,7 +3338,7 @@ app.post('/api/admin/notifications/test-webhook', requireCan('configure'), async
 const ALERT_SETTLE_MS = testMs('NOTIFY_SETTLE_MS', 20 * 1000);
 let alertCheckTimer = null;
 function queueAlertCheck() {
-  if (!config.notify?.notices || !notifyLib().noticesOn(notifySettings())) return;
+  if (!relayAlertsWanted() && (!config.notify?.notices || !notifyLib().noticesOn(notifySettings()))) return;
   clearTimeout(alertCheckTimer);
   const run = () => {
     if (computersInflight || mobileInflight) { alertCheckTimer = setTimeout(run, ALERT_SETTLE_MS); alertCheckTimer.unref(); return; }
@@ -3506,6 +3507,29 @@ async function relayAfterStore(stored, parsed) {
   const r = await require('./lib/relay/router').routeEvent(e, { store: relayStore(), settings: relayMessageSettings });
   if (r.deliveries) setImmediate(() => relayWorker().tick());
 }
+// MDMLens's own alerts as events (MDMLensAlert), when an enabled route asks for them.
+// The notifier decides what is new or has risen, as it does for Alert delivery.
+function relayAlertsWanted() {
+  if (!relayOn()) return false;
+  try { return relayStore().listRoutes().some(r => r.enabled && r.destinationIds.length && (r.spec.events || []).includes('MDMLensAlert')); }
+  catch { return false; }
+}
+async function relayAlertEvents(changes) {
+  const router = require('./lib/relay/router');
+  let sent = 0;
+  for (const c of changes) {
+    const a = c.alert || {};
+    const alert = { id: c.id, name: a.name || c.title, title: c.title, count: c.n, was: c.was, change: c.kind, changeWords: c.words ? c.words[0].toUpperCase() + c.words.slice(1) : '',
+      tone: a.tone || null, note: a.note || null, link: c.link || '' };
+    const stored = relayStore().addEvent({ source: 'mdmlens', type: 'MDMLensAlert', subject: c.title, outcome: a.tone === 'bad' ? 'failure' : 'info',
+      raw: JSON.stringify({ alert }), normalized: { alert }, keepDays: 30 });
+    const e = relayStore().getEventById(stored.id);
+    const r = await router.routeEvent(e, { store: relayStore(), settings: relayMessageSettings });
+    sent += r.deliveries;
+  }
+  console.log(`[relay] ${changes.length} alert${changes.length === 1 ? '' : 's'} new or risen; ${sent} message${sent === 1 ? '' : 's'} queued`);
+  if (sent) setImmediate(() => relayWorker().tick());
+}
 // A destination's secrets, sealed with the encryption key and bound to the destination's id.
 const destLabel = id => `relay:destination:${id}`;
 function relaySecretsOf(d) {
@@ -3629,13 +3653,36 @@ app.get('/api/admin/relay/events', requireCan('readSettings'), (req, res) => {
     ...(status === 'problems' ? { statuses: ['failed', 'retrying', 'held'] } : { status: status || undefined }),
     type: q.type || undefined, deviceKind: q.deviceKind || undefined, deviceId: q.deviceId || undefined, site: q.site || undefined,
     outcome: q.outcome || undefined, sites: relaySitesFor(req) || undefined,
-    q: typeof q.q === 'string' ? q.q.slice(0, 200) : undefined, since: num(q.since), until: num(q.until), limit: num(q.limit), offset: num(q.offset),
+    q: typeof q.q === 'string' ? q.q.slice(0, 200) : undefined, since: num(q.since), until: num(q.until),
+    ...(q.format === 'csv' ? { limit: RELAY_CSV_MAX, max: RELAY_CSV_MAX } : { limit: num(q.limit), offset: num(q.offset) }),
   });
   const ds = relayStore().deliveryRows(out.rows.map(e => e.id));
+  if (q.format === 'csv') return relayEventsCsv(req, res, out, ds);
   const rows = out.rows.map(({ raw, id, ...e }) => ({ ...e, deliveries: ds.filter(d => d.eventId === id).map(relayDeliveryView) }));
   const counts = relaySitesFor(req) ? null : relayStore().eventCounts({ since: num(q.since) });
   res.json({ total: out.total, rows, counts });
 });
+
+// The event log as CSV: the filters on screen, newest first, at most 10,000 events.
+const RELAY_CSV_MAX = 10000;
+function relayEventsCsv(req, res, out, ds) {
+  const cell = v => {
+    let t = v === null || v === undefined ? '' : String(v);
+    if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+    return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const { label } = require('./lib/relay/template');
+  const lines = [['Received', 'Event', 'Type', 'Device or subject', 'Serial number', 'Site', 'Status', 'Sent to', 'ID'].join(',')];
+  for (const e of out.rows) {
+    const sent = ds.filter(d => d.eventId === e.id).map(d => `${d.routeName || 'Route removed'} → ${d.destinationName || 'removed'} (${d.status})`).join('; ');
+    lines.push([new Date(e.receivedAt).toISOString(), label(e.type, e.outcome), e.type, e.subject, e.serial, e.normalized?.known?.site,
+      e.status, sent, e.publicId].map(cell).join(','));
+  }
+  logAccess(req, 'downloaded', `Event log (CSV, ${out.rows.length} event${out.rows.length === 1 ? '' : 's'})`);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="MDMLens-events-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send(lines.join('\r\n') + '\r\n');
+}
 
 app.get('/api/admin/relay/events/:publicId', requireCan('readSettings'), (req, res) => {
   const e = relayDbThere() ? relayStore().getEvent(req.params.publicId) : null;
@@ -3698,11 +3745,21 @@ function relayRoutesView() {
   return {
     routes: st.listRoutes().map(r => relayRouteView(r, counts)),
     destinations: st.listDestinations().map(d => ({ id: d.id, name: d.name, type: d.type, enabled: d.enabled })),
-    fields: Object.fromEntries(Object.entries(relayRouter().FIELDS).map(([k, f]) => [k, { label: f.label, values: f.values || null }])),
-    ops: relayRouter().OPS, eventTypes: require('./lib/relay/jamf').EVENT_TYPES, labels: tpl.LABELS,
-    templateFields: tpl.FIELDS, defaults: tpl.DEFAULT,
+    fields: relayFieldsView(),
+    ops: relayRouter().OPS, eventTypes: [...require('./lib/relay/jamf').EVENT_TYPES, 'MDMLensAlert'], labels: tpl.LABELS,
+    templateFields: tpl.FIELDS, defaults: tpl.DEFAULT, timeZone: notifySettings().timeZone,
     unrouted24h: st.eventCounts().byStatus.unrouted || 0,
   };
+}
+// Condition fields for the editor; the alert field lists today's alerts by name.
+function relayFieldsView() {
+  const out = Object.fromEntries(Object.entries(relayRouter().FIELDS).map(([k, f]) => [k, { label: f.label, values: f.values || null }]));
+  let alerts = [];
+  try { alerts = currentAlerts()?.alerts || []; } catch { /* no fleet data yet */ }
+  out.alert.values = alerts.map(a => a.id);
+  out.alert.names = Object.fromEntries(alerts.map(a => [a.id, a.name || a.id]));
+  out.alertChange.names = { new: 'new', up: 'risen' };
+  return out;
 }
 function relayRouteInput(req, res) {
   const b = req.body ?? {};
@@ -3723,13 +3780,14 @@ app.get('/api/admin/relay/routes', requireCan('readSettings'), (req, res) => {
 });
 function relayRoutesViewEmpty() {
   const tpl = require('./lib/relay/template');
-  return { routes: [], destinations: [], fields: {}, ops: relayRouter().OPS, eventTypes: require('./lib/relay/jamf').EVENT_TYPES, labels: tpl.LABELS,
+  return { routes: [], destinations: [], fields: {}, ops: relayRouter().OPS, eventTypes: [...require('./lib/relay/jamf').EVENT_TYPES, 'MDMLensAlert'], labels: tpl.LABELS,
     templateFields: tpl.FIELDS, defaults: tpl.DEFAULT, unrouted24h: 0 };
 }
 app.post('/api/admin/relay/routes', requireCan('configure'), relayNeedsOn, (req, res) => {
   const r = relayRouteInput(req, res);
   if (!r) return;
   const id = relayStore().saveRoute(r);
+  if (relayAlertsWanted()) queueAlertCheck();     // a route for alerts: its first look, soon
   logAccess(req, 'changed', `Made the route "${r.name}" for Jamf events`);
   res.json({ id, ...relayRoutesView() });
 });
@@ -3739,12 +3797,14 @@ app.put('/api/admin/relay/routes/:id', requireCan('configure'), relayNeedsOn, (r
   // Turning a route on or off sends only { enabled }.
   if (Object.keys(req.body ?? {}).join() === 'enabled') {
     relayStore().saveRoute({ ...before, enabled: req.body.enabled === true, destinationIds: undefined });
+  if (relayAlertsWanted()) queueAlertCheck();
     logAccess(req, 'changed', `${req.body.enabled === true ? 'Turned on' : 'Paused'} the route "${before.name}"`);
     return res.json(relayRoutesView());
   }
   const r = relayRouteInput(req, res);
   if (!r) return;
   relayStore().saveRoute({ ...r, id: before.id });
+  if (relayAlertsWanted()) queueAlertCheck();
   logAccess(req, 'changed', `Changed the route "${r.name}" for Jamf events`);
   res.json(relayRoutesView());
 });
@@ -3798,6 +3858,12 @@ app.post('/api/admin/relay/routes/:id/test', requireCan('configure'), relayNeeds
 });
 function relaySampleEvent(type = 'ComputerPolicyFinished') {
   const t = type === '*' ? 'ComputerPolicyFinished' : type;
+  if (t === 'MDMLensAlert') {
+    const alert = { id: 'unmanaged-computers', name: 'Unmanaged computers', title: '3 computers are unmanaged', count: 3, was: 1, change: 'up',
+      changeWords: 'Up 2 since the last notice, was 1', tone: 'bad', note: null, link: '' };
+    return { id: 0, publicId: 'evt_test', source: 'mdmlens', type: t, outcome: 'failure', subject: alert.title, receivedAt: Date.now(), eventTime: Date.now(),
+      status: 'new', raw: JSON.stringify({ alert }), normalized: { alert } };
+  }
   return { id: 0, publicId: 'evt_test', type: t, outcome: 'failure', subject: 'Test Mac', serial: 'C02TEST000', deviceKind: 'computer', deviceId: null,
     receivedAt: Date.now(), eventTime: Date.now(), status: 'new', raw: '{}',
     normalized: { policy: { id: '1' }, known: { inMDMLens: false } } };

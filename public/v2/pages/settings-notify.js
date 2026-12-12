@@ -17,6 +17,7 @@ import { scope } from '../data.js';
 import { plural } from '../format.js';
 import { field, checkbox } from './admin-common.js';
 import { offered, TREND_PERIODS } from './reports.js';
+import { href } from '../pages.js';
 
 const quiet = err => err && (err.signInRequired || err.mustChangePassword);
 // A part is drawn again after a save, which replaces the button that was pressed:
@@ -97,7 +98,9 @@ export function notificationsCard(S, { part = null } = {}) {
   return h('section', { class: 'card admin-card', 'aria-labelledby': 'notify-h', id: 'notify-card' },
     h('div', { class: 'admin-inline' },
       h('div', { style: 'flex: 1 1 280px; min-width: 0' }, h('h2', { class: 'h2', id: 'notify-h' }, title),
-        h('div', { class: 'sub', style: 'margin-top: 2px' }, S.phone ? phoneSub : sub)),
+        h('div', { class: 'sub', style: 'margin-top: 2px' }, S.phone ? phoneSub : sub),
+        part === 'schedules' ? null : h('div', { class: 'label', style: 'margin-top: 6px' }, 'To send alerts anywhere else as well (ntfy, Pushover, PagerDuty, Discord…), make a route for the event "MDMLens alert" in ',
+          h('a', { class: 'link', href: `${href('settings', 'routes')}` }, 'Routes'), '.')),
       head),
     body);
 }

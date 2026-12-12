@@ -56,6 +56,7 @@ const label = (type, outcome) => fleet.jamfEventLabel(type, outcome);
 const STATUS = {
   new: ['Received', ''], unrouted: ['Not routed', ''], queued: ['Sending', ''], delivered: ['Delivered', 'ok'],
   retrying: ['Retrying', 'warn'], failed: ['Failed', 'bad'], held: ['Held', 'warn'], cancelled: ['Cancelled', ''],
+  collected: ['Collecting', ''],
 };
 const statusChip = s => chip(...(STATUS[s] || [s, '']));
 const pad = phone => (phone ? '0 16px 16px' : '0 24px 20px');
@@ -206,13 +207,28 @@ export function eventsCard(S) {
     RANGES.map(([k, t]) => h('option', { value: k, selected: ui.range === k }, t)));
   const typeSel = h('select', { class: ['field', phone && 'btn-touch admin-touch'], 'aria-label': 'Event type', onchange: () => { ui.type = typeSel.value; ui.page = 0; load(); } });
   const liveBtn = h('button', { type: 'button', class: 'btn', 'aria-pressed': String(ui.live), onclick: () => { ui.live = !ui.live; liveBtn.setAttribute('aria-pressed', String(ui.live)); liveBtn.textContent = ui.live ? 'Pause' : 'Resume'; } }, ui.live ? 'Pause' : 'Resume');
-
-  async function load() {
-    const since = Date.now() - RANGES.find(r => r[0] === ui.range)[2];
-    const qs = new URLSearchParams({ since: String(since), limit: String(per), offset: String(ui.page * per) });
+  const query = () => {
+    const qs = new URLSearchParams({ since: String(Date.now() - RANGES.find(r => r[0] === ui.range)[2]) });
     if (ui.tab) qs.set('status', ui.tab);
     if (ui.q) qs.set('q', ui.q);
     if (ui.type) qs.set('type', ui.type);
+    return qs;
+  };
+  const csvBtn = h('button', { type: 'button', class: 'btn', onclick: ev => busy(ev.currentTarget, 'Exporting…', async () => {
+    try {
+      const qs = query(); qs.set('format', 'csv');
+      const res = await api.get(`/api/admin/relay/events?${qs}`, { raw: true });
+      const blob = await res.blob();
+      const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'MDMLens-events.csv';
+      const a = h('a', { href: URL.createObjectURL(blob), download: name });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (err) { if (!quiet(err)) toast(err.message); }
+  }) }, icon('download', 16), phone ? 'CSV' : 'Export CSV');
+
+  async function load() {
+    const qs = query();
+    qs.set('limit', String(per)); qs.set('offset', String(ui.page * per));
     try { data = await api.get(`/api/admin/relay/events?${qs}`); } catch (err) {
       if (!quiet(err)) setChildren(body, h('div', { style: 'padding: 0 24px 20px' }, message('error', `The event log could not be read: ${err.message}`)));
       return;
@@ -228,7 +244,7 @@ export function eventsCard(S) {
         onclick: () => { ui.tab = k; ui.page = 0; load(); } }, t, n !== null && ui.range === '24h' ? h('b', fmt(n)) : null);
     }));
     if (typeSel.options.length <= 1) {
-      const types = Object.keys(fleet.JAMF_EVENT_LABELS).filter(t => t !== 'MDMLensAlert').sort((a, b) => label(a).localeCompare(label(b)));
+      const types = Object.keys(fleet.JAMF_EVENT_LABELS).sort((a, b) => label(a).localeCompare(label(b)));
       setChildren(typeSel, h('option', { value: '' }, 'Every event'), types.map(t => h('option', { value: t, selected: ui.type === t }, label(t))));
     }
     const rows = data.rows;
@@ -281,6 +297,9 @@ export function eventsCard(S) {
       n.patch?.title || n.patch?.policyName ? ['Patch', [n.patch.title || n.patch.policyName, n.patch.latestVersion].filter(Boolean).join(' ')] : null,
       k.inMDMLens ? ['From MDMLens', [k.site, k.model, k.osVersion, k.user].filter(Boolean).join(' · ')] : k.inMDMLens === false ? ['From MDMLens', 'Not in the stored fleet'] : null,
       k.compliance ? ['Compliance', { failing: 'Not compliant', unknown: "Can't be judged", compliant: 'Compliant', none: 'No requirement applies' }[k.compliance] || k.compliance] : null,
+      n.alert ? ['Alert', [n.alert.name, n.alert.changeWords].filter(Boolean).join(' · ')] : null,
+      n.alert?.note ? ['About', n.alert.note] : null,
+      n.alert?.link ? ['List', h('a', { class: 'link', href: n.alert.link.replace(/^[^#]*/, '') }, 'Open the list')] : null,
       n.via ? ['Sent from', `${n.via.ip}${n.via.fromJamf === true ? ' · a Jamf Cloud address' : n.via.fromJamf === false ? ' · not a Jamf Cloud address' : ''}`] : null,
     ].filter(Boolean);
     const resendOne = d => h('button', { type: 'button', class: 'btn', onclick: ev => busy(ev.currentTarget, 'Sending…', async () => {
@@ -291,7 +310,8 @@ export function eventsCard(S) {
       h('tbody', e.deliveries.map(d => h('tr',
         h('td', d.routeName || 'Route removed'), h('td', d.destinationName || 'Removed'), h('td', statusChip(d.status)),
         h('td', { class: 'admin-wrap label' }, [String(d.lastError || '').startsWith(String(d.lastStatus)) ? null : d.lastStatus, d.lastError, `${d.attempts} ${plural(d.attempts, 'try', 'tries')}`,
-          d.status === 'retrying' && d.nextAttemptAt ? `next ${whenText(d.nextAttemptAt)}` : null].filter(x => x !== null && x !== undefined && x !== '').join(' · ')),
+          (d.status === 'retrying' || d.status === 'queued') && d.nextAttemptAt > Date.now() + 30000 ? `${d.status === 'queued' ? 'goes' : 'next'} ${whenText(d.nextAttemptAt)}` : null,
+          d.status === 'collected' ? 'in one message with others from this route' : null].filter(x => x !== null && x !== undefined && x !== '').join(' · ')),
         h('td', can('configure') && (d.status === 'failed' || d.status === 'cancelled') ? resendOne(d) : null))))))
       : h('div', { class: 'sub' }, n.limitedBy ? "Held back by a route's limit (at most N per period)." : 'No route matched this event, so it was sent nowhere.');
     const dlg = modal({
@@ -299,7 +319,7 @@ export function eventsCard(S) {
       body: h('div', { class: 'stack', style: '--gap: 18px' },
         h('div', { class: 'rl-kv' }, details.flatMap(([a, b]) => [h('span', a), h('span', { class: 'admin-wrap' }, b)])),
         h('div', { class: 'stack', style: '--gap: 8px' }, h('h3', { class: 'h3' }, 'Messages sent'), msgs),
-        h('div', { class: 'stack', style: '--gap: 8px' }, h('div', { class: 'admin-inline' }, h('h3', { class: 'h3', style: 'flex: 1 1 auto' }, 'What Jamf Pro sent'), copyButton(pretty, null, 'Copy JSON')),
+        h('div', { class: 'stack', style: '--gap: 8px' }, h('div', { class: 'admin-inline' }, h('h3', { class: 'h3', style: 'flex: 1 1 auto' }, e.source === 'mdmlens' ? 'The event' : 'What Jamf Pro sent'), copyButton(pretty, null, 'Copy JSON')),
           h('pre', { class: 'rl-pre' }, pretty))),
       actions: close => [
         devHref ? h('a', { class: 'btn', href: devHref, onclick: () => close() }, 'Open device') : null,
@@ -315,7 +335,7 @@ export function eventsCard(S) {
 
   setChildren(box,
     head('rl-ev-h', 'Event log', 'Every event received in the last 30 days (3 for check-ins and inventory) and what happened to it. New events appear at the top.',
-      h('span', { class: 'admin-inline' }, liveBtn)),
+      h('span', { class: 'admin-inline' }, csvBtn, liveBtn)),
     h('div', { class: 'admin-filters' }, h('div', { class: 'admin-wide', style: 'flex: 1 1 240px' }, search), h('div', range), h('div', typeSel)),
     tabsBox, body);
   // New events while the page is open: every 15 s on the first page, unless paused or a detail is open.
@@ -348,11 +368,13 @@ export function routesCard(S) {
 
 function conditionWords(c, v) {
   const f = v.fields[c.field] || { label: c.field };
-  const val = Array.isArray(c.value) ? c.value.join(', ') : c.value;
+  const nm = x => (f.names && f.names[x]) || x;
+  const val = Array.isArray(c.value) ? c.value.map(nm).join(', ') : nm(c.value);
   return `${f.label} ${v.ops[c.op] || c.op} ${val}`;
 }
+const minutesWords = m => (m % 60 === 0 ? `${m / 60} ${plural(m / 60, 'hour')}` : `${m} min`);
 function routeWhen(r, v) {
-  const ev = r.spec.events.includes('*') ? 'Every event' : r.spec.events.map(t => label(t)).join(', ');
+  const ev = [r.spec.events.includes('*') ? 'Every Jamf event' : null, ...r.spec.events.filter(t => t !== '*').map(t => label(t))].filter(Boolean).join(', ');
   const cs = (r.spec.conditions || []).map(c => conditionWords(c, v)).join(r.spec.match === 'any' ? ' or ' : ' · ');
   return [ev, cs].filter(Boolean);
 }
@@ -371,7 +393,9 @@ function routesList(S, v, dv) {
       h('tbody', v.routes.map(r => h('tr', { class: 'rl-click', dataset: { route: r.id }, tabindex: '0', onclick: () => open(r), onkeydown: e => { if (e.key === 'Enter') open(r); } },
         h('td', { class: 'admin-first', style: 'font-weight: 500' }, r.name, r.spec.importance === 'high' ? h('div', { class: 'label' }, 'High importance') : null),
         h('td', { class: 'admin-wrap' }, routeWhen(r, v).map((t, i) => h('div', { class: i ? 'label' : null }, t)),
-          r.spec.limit ? h('div', { class: 'label' }, `At most ${r.spec.limit.count} per ${r.spec.limit.minutes} min${r.spec.limit.per === 'device' ? ' per device' : ''}`) : null),
+          r.spec.limit ? h('div', { class: 'label' }, `At most ${r.spec.limit.count} per ${r.spec.limit.minutes} min${r.spec.limit.per === 'device' ? ' per device' : ''}`) : null,
+          r.spec.collect ? h('div', { class: 'label' }, `One message per ${minutesWords(r.spec.collect.minutes)}`) : null,
+          r.spec.quiet ? h('div', { class: 'label' }, `Quiet ${r.spec.quiet.from}–${r.spec.quiet.to}`) : null),
         h('td', { class: 'admin-wrap' }, r.destinationIds.length ? r.destinationIds.map(destName).join(', ') : '—'),
         h('td', { class: 'r' }, fmt(r.week.sent), r.week.failed ? h('div', { class: 'label admin-bad' }, `${fmt(r.week.failed)} failed`) : null),
         h('td', { class: 'admin-last' }, state(r))))))))
@@ -386,7 +410,7 @@ function routesList(S, v, dv) {
 
 function routeEditor(S, v, dv, route) {
   const phone = S.phone, ro = !can('configure'), touch = phone;
-  const spec = JSON.parse(JSON.stringify(route ? route.spec : { events: [], match: 'all', conditions: [], title: '', body: '', importance: 'normal', limit: null }));
+  const spec = JSON.parse(JSON.stringify(route ? route.spec : { events: [], match: 'all', conditions: [], title: '', body: '', importance: 'normal', limit: null, quiet: null, collect: null }));
   const chosen = new Set(route ? route.destinationIds : []);
   const name = field({ label: 'Name', value: route ? route.name : '', maxlength: 80, placeholder: 'For example: Failed policies', disabled: ro, touch });
   const err = h('div', { class: 'admin-slot' });
@@ -396,11 +420,11 @@ function routeEditor(S, v, dv, route) {
   const evBox = h('div', { class: 'rl-chips' });
   const addEv = h('select', { class: ['field', touch && 'btn-touch admin-touch'], 'aria-label': 'Add an event', disabled: ro, style: 'max-width: 320px' });
   function drawEvents() {
-    setChildren(evBox, spec.events.map(t => h('span', { class: 'chip', dataset: { ev: t } }, t === '*' ? 'Every event' : label(t),
+    setChildren(evBox, spec.events.map(t => h('span', { class: 'chip', dataset: { ev: t } }, t === '*' ? 'Every Jamf event' : label(t),
       ro ? null : h('button', { type: 'button', class: 'link link-btn', 'aria-label': `Remove ${t}`, style: 'margin-left: 4px', onclick: () => { spec.events = spec.events.filter(x => x !== t); drawEvents(); preview(); } }, '×'))),
     spec.events.length ? null : h('span', { class: 'label' }, 'No event chosen yet.'));
-    setChildren(addEv, h('option', { value: '' }, 'Add event…'), h('option', { value: '*' }, 'Every event'),
-      v.eventTypes.filter(t => !spec.events.includes(t)).sort((a, b) => label(a).localeCompare(label(b))).map(t => h('option', { value: t }, `${label(t)} (${t})`)));
+    setChildren(addEv, h('option', { value: '' }, 'Add event…'), h('option', { value: '*' }, 'Every Jamf event'),
+      v.eventTypes.filter(t => !spec.events.includes(t)).sort((a, b) => label(a).localeCompare(label(b))).map(t => h('option', { value: t }, t === 'MDMLensAlert' ? `${label(t)} (Needs attention, from MDMLens)` : `${label(t)} (${t})`)));
   }
   addEv.onchange = () => { if (addEv.value) { spec.events = addEv.value === '*' ? ['*'] : [...spec.events.filter(x => x !== '*'), addEv.value]; drawEvents(); preview(); } };
   const matchSel = h('select', { class: 'field', 'aria-label': 'Match', disabled: ro, style: 'width: auto', onchange: () => { spec.match = matchSel.value; preview(); } },
@@ -422,6 +446,12 @@ function routeEditor(S, v, dv, route) {
           onchange: () => { c.value = list ? [...valueEl.selectedOptions].map(o => o.value) : valueEl.value; preview(); } },
         list ? null : h('option', { value: '' }, 'Choose a site'),
         opts.map(k => h('option', { value: k, selected: list ? (c.value || []).includes(k) : c.value === k }, k === '-1' ? 'No site' : names[k] || `Site ${k}`)));
+      } else if (f.values && f.names) {
+        const opts = [...new Set([...f.values, ...[].concat(c.value || [])])];
+        valueEl = h('select', { class: 'field', 'aria-label': 'Value', multiple: list, disabled: ro, size: list ? Math.min(6, opts.length) : null,
+          onchange: () => { c.value = list ? [...valueEl.selectedOptions].map(o => o.value) : valueEl.value; preview(); } },
+        list ? null : h('option', { value: '' }, 'Choose'),
+        opts.map(x => h('option', { value: x, selected: list ? (c.value || []).includes(x) : c.value === x }, f.names[x] || x)));
       } else if (f.values && !list) {
         valueEl = h('select', { class: 'field', 'aria-label': 'Value', disabled: ro, onchange: () => { c.value = valueEl.value; preview(); } },
           h('option', { value: '' }, 'Choose'), f.values.map(x => h('option', { value: x, selected: c.value === x }, x)));
@@ -452,7 +482,7 @@ function routeEditor(S, v, dv, route) {
   };
   const inserts = ro ? null : h('details', h('summary', { class: 'link' }, 'Insert a field'),
     h('div', { class: 'rl-chips', style: 'margin-top: 8px' }, v.templateFields.filter(x => x !== 'jamf').map(t => h('button', { type: 'button', class: 'pill', onmousedown: e => e.preventDefault(), onclick: () => insert(t) }, t)),
-      h('span', { class: 'label' }, 'Everything Jamf Pro sent is in ', h('span', { class: 'mono' }, '{{ jamf.event… }}'), '.')));
+      h('span', { class: 'label' }, 'Everything Jamf Pro sent is in ', h('span', { class: 'mono' }, '{{ jamf.event… }}'), '. The alert. fields are for MDMLens alerts.')));
   const previewBox = h('div', { class: 'rl-msg', 'aria-live': 'polite' }, h('span', { class: 'label' }, 'The preview appears once an event matches.'));
 
   // ── 3 Send to ──
@@ -472,6 +502,16 @@ function routeEditor(S, v, dv, route) {
   const limit = h('div', h('div', { class: 'field-label' }, 'At most'),
     h('div', { class: 'admin-inline' }, limCount, h('span', 'per'), limMin, h('span', 'minutes'), limPer),
     h('div', { class: 'field-help' }, 'So a policy failing in a loop sends once. Leave empty for no limit.'));
+  const qt = spec.quiet || {};
+  const quietFrom = h('input', { class: 'field', type: 'time', value: qt.from || '', 'aria-label': 'Quiet from', style: 'width: 130px', disabled: ro });
+  const quietTo = h('input', { class: 'field', type: 'time', value: qt.to || '', 'aria-label': 'Quiet until', style: 'width: 130px', disabled: ro });
+  const quietBox = h('div', h('div', { class: 'field-label' }, 'Quiet hours'),
+    h('div', { class: 'admin-inline' }, quietFrom, h('span', 'to'), quietTo),
+    h('div', { class: 'field-help' }, `Normal messages wait until the end; high-importance ones go at once. Times in ${v.timeZone || 'the time zone of Alert delivery'}. Leave empty for none.`));
+  const collectMin = h('input', { class: 'field', type: 'number', min: 1, max: 1440, value: spec.collect?.minutes || '', placeholder: 'Off', 'aria-label': 'Collect for minutes', style: 'width: 90px', disabled: ro });
+  const collectBox = h('div', h('div', { class: 'field-label' }, 'Collect into one message'),
+    h('div', { class: 'admin-inline' }, h('span', 'every'), collectMin, h('span', 'minutes')),
+    h('div', { class: 'field-help' }, 'Events in that time go out together, one line each. Leave empty to send each at once.'));
 
   let seq = 0;
   async function preview() {
@@ -494,7 +534,9 @@ function routeEditor(S, v, dv, route) {
   }
   function readSpec() {
     const count = Number(limCount.value);
-    return { ...spec, title: titleF.input.value, body: bodyF.input.value, limit: count ? { count, minutes: Number(limMin.value) || 10, per: limPer.value } : null };
+    const collect = Number(collectMin.value);
+    return { ...spec, title: titleF.input.value, body: bodyF.input.value, limit: count ? { count, minutes: Number(limMin.value) || 10, per: limPer.value } : null,
+      quiet: quietFrom.value || quietTo.value ? { from: quietFrom.value, to: quietTo.value } : null, collect: collect ? { minutes: collect } : null };
   }
 
   async function save(button) {
@@ -552,7 +594,7 @@ function routeEditor(S, v, dv, route) {
       h('div', { class: 'stack', style: '--gap: 12px' }, titleF.el, bodyF.el, inserts,
         ro ? null : h('div', h('button', { type: 'button', class: 'link link-btn', onclick: () => { titleF.input.value = ''; bodyF.input.value = ''; spec.title = ''; spec.body = ''; preview(); } }, 'Use the standard message'))),
       h('div', { class: 'stack', style: '--gap: 8px' }, h('div', { class: 'field-label' }, 'Preview'), previewBox))),
-    step(3, 'Send to', destBox, h('div', { class: 'admin-pair' }, imp.el, limit)),
+    step(3, 'Send to', destBox, h('div', { class: 'admin-pair' }, imp.el, limit), h('div', { class: 'admin-pair' }, quietBox, collectBox)),
     route ? h('div', { class: 'rl-step' }, ro ? null : h('div', h('button', { type: 'button', class: 'btn btn-danger', onclick: remove }, 'Remove route')),
       h('div', { class: 'label' }, `Last 7 days: ${fmt(route.week.sent)} sent${route.week.failed ? `, ${fmt(route.week.failed)} failed` : ''}${route.week.waiting ? `, ${fmt(route.week.waiting)} waiting` : ''}.`)) : null);
   preview();
@@ -640,7 +682,7 @@ export function destinationsCard(S) {
   function editor(type, d) {
     const t = v.types[type];
     const kept = d ? 'Saved. Leave empty to keep it.' : null;
-    const name = field({ label: 'Name', value: d ? d.name : '', maxlength: 80, placeholder: { email: 'IT team', slack: '#mac-alerts', teams: 'IT Ops', discord: '#alerts', ntfy: 'On-call phones', http: 'Help desk tickets' }[type], touch: phone });
+    const name = field({ label: 'Name', value: d ? d.name : '', maxlength: 80, placeholder: { email: 'IT team', slack: '#mac-alerts', teams: 'IT Ops', discord: '#alerts', ntfy: 'On-call phones', pushover: 'On-call phones', pagerduty: 'Mac on-call', http: 'Help desk tickets' }[type], touch: phone });
     const parts = [name];
     const F = {};
     if (type === 'email') {
@@ -660,6 +702,20 @@ export function destinationsCard(S) {
         help: kept || 'MDMLens POSTs JSON: { title, body, importance, links, event }.' });
       F.headerName = field({ label: 'Header name', value: d ? d.headerName : '', placeholder: 'Optional, e.g. Authorization', touch: phone, mono: true });
       F.headerValue = field({ label: 'Header value', type: 'password', autocomplete: 'off', placeholder: d && d.headerName ? '••••••••' : '', touch: phone, mono: true, help: d && d.headerName ? kept : null });
+      F.body = field({ label: 'JSON body', tag: 'textarea', rows: 5, mono: true, maxlength: 4000, placeholder: '{"text": {{ title | json }}, "details": {{ body | json }}}', touch: phone,
+        help: h('span', 'Optional: your own body, in Liquid. Use ', h('span', { class: 'mono' }, '| json'), ' for text: title, body, importance, links, event, org. Empty sends the standard body.') });
+      F.body.input.value = d?.settings?.body || '';
+    } else if (type === 'pushover') {
+      F.token = field({ label: 'Application API token', type: 'password', autocomplete: 'off', placeholder: d ? '••••••••' : '', touch: phone, mono: true,
+        help: kept || 'pushover.net › Your Applications › Create an Application (name it MDMLens).' });
+      F.user = field({ label: 'User or group key', type: 'password', autocomplete: 'off', placeholder: d ? '••••••••' : '', touch: phone, mono: true,
+        help: kept || 'On your pushover.net dashboard; a group key sends to everyone in the group.' });
+      F.device = field({ label: 'Devices', value: d?.settings?.device || '', placeholder: 'Optional: every device', touch: phone, mono: true, help: 'Device names, separated by commas.' });
+    } else if (type === 'pagerduty') {
+      F.routingKey = field({ label: 'Integration key', type: 'password', autocomplete: 'off', placeholder: d ? '••••••••' : '', touch: phone, mono: true,
+        help: kept || 'In PagerDuty: the service › Integrations › Add › Events API v2 › Integration Key. High importance is severity critical, normal is warning.' });
+      F.region = field({ label: 'PagerDuty region', tag: 'select', touch: phone,
+        children: [['us', 'US (events.pagerduty.com)'], ['eu', 'EU (events.eu.pagerduty.com)']].map(([k, t]) => h('option', { value: k, selected: (d?.settings?.region || 'us') === k }, t)) });
     }
     const err = h('div', { class: 'admin-slot' });
     const read = () => {
@@ -668,7 +724,9 @@ export function destinationsCard(S) {
       if (F.url && F.url.input.value) b.url = F.url.input.value;
       if (F.mention) b.mention = F.mention.input.checked;
       if (F.server) { b.server = F.server.input.value; b.topic = F.topic.input.value; if (F.token.input.value) b.token = F.token.input.value; if (F.clearToken?.input.checked) b.token = null; }
-      if (F.headerName) { b.headerName = F.headerName.input.value; if (F.headerValue.input.value) b.headerValue = F.headerValue.input.value; }
+      if (F.headerName) { b.headerName = F.headerName.input.value; if (F.headerValue.input.value) b.headerValue = F.headerValue.input.value; b.body = F.body.input.value; }
+      if (type === 'pushover') { if (F.token.input.value) b.token = F.token.input.value; if (F.user.input.value) b.user = F.user.input.value; b.device = F.device.input.value; }
+      if (type === 'pagerduty') { if (F.routingKey.input.value) b.routingKey = F.routingKey.input.value; b.region = F.region.input.value; }
       if (!d) b.type = type;
       return b;
     };
