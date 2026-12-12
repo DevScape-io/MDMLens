@@ -104,12 +104,50 @@ docker run --rm -v mdmlens-data:/data -v "$PWD":/backup debian:stable-slim \
 | `TWO_STEP_RESET` | A username: removes two-step sign-in from that account at start-up (see "Locked out") |
 | `TRUST_PROXY` | IP address(es) or CIDR ranges of your reverse proxy as the container sees it, e.g. `172.16.0.0/12` (see "Behind a reverse proxy") |
 | `NODE_EXTRA_CA_CERTS` | Path inside the container to a PEM file with your own certificate authority (mount the file too), when the mail server or webhook uses one (see "Notifications") |
+| `MDMLENS_SECRET_KEY` | The key that encrypts secrets stored in `/data`: 32 random bytes as base64 (`openssl rand -base64 32`). Better: mount it as a file instead (see "Encryption key for stored secrets") |
+| `MDMLENS_SECRET_KEY_FILE` | Path inside the container to a file holding that key (default `/run/secrets/mdmlens_key`) |
 | `WEBHOOK_ALLOW_PRIVATE` | `true` lets the webhook be an address on your own network (normally refused; see Security Notes) |
 | `APPLE_SECURITY_FEED` | `off` stops MDMLens fetching the Apple security feed (see "The Health page"); a copy already stored is still used |
 | `APPLE_SECURITY_FEED_URL` | Another copy of the SOFA v2 feeds, e.g. a mirror inside your network (`https://` only) |
 | `PORT`, `HOST` | Where the server listens inside the container (3000, all interfaces) |
 | `DATA_DIR` | Where settings and caches are kept (`/data`) |
 | `PYTHON_BIN` | The Python that prints PDF reports (`/opt/venv/bin/python3` in the image, `python3` otherwise) |
+
+### Encryption key for stored secrets
+
+MDMLens encrypts the passwords, keys and webhook addresses it stores for
+destinations with a key kept **outside** `/data`, so a copy of the data volume or
+of a backup cannot be read on its own. Without a key, everything else works, but
+destinations that need a secret cannot be saved.
+
+**With the deploy helper** (`deploy/install.sh`), on the Docker host:
+
+```bash
+cd ~/mdmlens
+sudo bash deploy/secret-key.sh setup     # makes /etc/mdmlens/secret.key (root-only) and mounts it from the next deploy
+deploy/deploy.sh                         # or wait for the next deploy
+sudo -n /usr/local/sbin/mdmlens-deploy logs 200 | grep '\[secrets\]'
+sudo bash deploy/secret-key.sh status    # the fingerprint here must match the one in the log
+sudo bash deploy/secret-key.sh show      # copy the key into your password manager
+```
+
+**With Docker Compose**, keep the key in a root-only file next to the compose file
+and mount it read-only:
+
+```yaml
+services:
+  mdmlens:
+    volumes:
+      - mdmlens-data:/data
+      - ./secret.key:/run/secrets/mdmlens_key:ro   # head -c 32 /dev/urandom | base64 > secret.key; chmod 400 secret.key
+```
+
+The container reads the file as root at start-up and hands the key to the server,
+which runs as an unprivileged user that cannot read the file. The log shows
+`[secrets] Encryption key loaded (fingerprint …)`.
+
+Keep a copy of the key away from this host and away from the backups. Losing it
+means entering every destination secret again; changing it has the same effect.
 
 ### Running without Docker (development)
 

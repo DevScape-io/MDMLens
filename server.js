@@ -3484,7 +3484,21 @@ const httpServer = app.listen(PORT, HOST, () => {
   console.log('\n┌─────────────────────────────────────────┐');
   console.log(`│  MDMLens          http://localhost:${PORT}  │`);
   console.log('└─────────────────────────────────────────┘\n');
+  logSecretKey();
 });
+
+// Says at start-up whether stored secrets can be encrypted, with a fingerprint
+// to compare against the key file (deploy/secret-key.sh prints the same one).
+function logSecretKey() {
+  const box = require('./lib/secret-box');
+  try {
+    const key = box.loadKey();
+    if (key) console.log(`[secrets] Encryption key loaded (fingerprint ${box.fingerprint(key)})`);
+    else console.log('[secrets] No encryption key (MDMLENS_SECRET_KEY): destinations that need a password or key cannot be saved');
+  } catch (err) {
+    console.error(`[secrets] ${err.message}`);
+  }
+}
 
 // `docker stop` sends SIGTERM: finish the requests in flight, then leave (files
 // are written to a temporary name and renamed, so nothing is left half-written).

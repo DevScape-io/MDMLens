@@ -5,6 +5,13 @@ All notable changes to MDMLens are listed here. Versions follow
 
 ## Unreleased
 
+### Added
+- **Encryption key for stored secrets.** MDMLens can now encrypt the secrets it
+  keeps in `/data` with a key held outside it (`MDMLENS_SECRET_KEY`, or a
+  root-only file mounted at `/run/secrets/mdmlens_key`). `deploy/secret-key.sh`
+  makes the key and mounts it; the log shows its fingerprint at start-up. Nothing
+  uses it yet: it is the groundwork for Jamf webhooks and their destinations.
+
 ### Changed
 - **Compliance device lists** sit right under the figures and can be narrowed:
   tabs for Not compliant, Can't be judged, Compliant and All (each with its
