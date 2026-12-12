@@ -151,7 +151,7 @@ means entering every destination secret again; changing it has the same effect.
 
 ### Running without Docker (development)
 
-You need Node.js 22 or newer:
+You need Node.js 24 or newer:
 
 ```bash
 npm install
