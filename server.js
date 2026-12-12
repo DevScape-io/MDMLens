@@ -140,6 +140,32 @@ app.use((req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
   next();
 });
+// ── Jamf Pro webhooks: POST /in/jamf ─────────────────────────────────────────
+// Outside /api: no session, no cookie, nothing a browser sends. Jamf Pro proves
+// itself with the X-MDMLens-Key header (lib/relay/ingest.js). Mounted before the
+// JSON parser so the body is stored exactly as sent, and only read once the key
+// has been checked. Answers 404 while the relay is off.
+//
+// Through Cloudflare the caller's address arrives in CF-Connecting-IP. It is
+// believed only when the request came straight from a proxy named in
+// TRUST_PROXY; anything else could have written that header itself.
+function relayCallerIp(req) {
+  const peer = req.socket.remoteAddress;
+  const cf = req.get('cf-connecting-ip');
+  if (cf && TRUST_PROXY.length && app.get('trust proxy fn')(peer, 0) && require('net').isIP(cf.trim())) return cf.trim();
+  return req.ip;
+}
+const relayIngest = require('./lib/relay/ingest').makeIngest({
+  enabled: () => relayOn(),
+  store: () => relayStore(),
+  keys: () => config.relay?.keys || [],
+  callerIp: relayCallerIp,
+  ipCheck: () => relaySettings().ipCheck,
+  isJamfIp: ip => relayJamfIps().check(ip),
+  onStored: (stored, parsed) => relayEnrich(stored, parsed),
+});
+app.post('/in/jamf', relayIngest.gate, express.raw({ type: () => true, limit: '1mb' }), relayIngest.accept);
+
 app.use(express.json({ limit: '1mb' }));
 // Serve the static dashboard, but tell the browser to revalidate every load:
 // caching it across deploys silently leaves users on stale code until they
@@ -3435,6 +3461,121 @@ function notifyTick() {
   notifier().tick().catch(err => console.warn('[notify] tick failed:', err.message));
 }
 
+// ── Jamf webhook relay: settings ─────────────────────────────────────────────
+// config.relay = { enabled, keys: [{ id, hash, createdAt, retiresAt }],
+//                  ipCheck: 'off' | 'warn' | 'enforce', jamfRegion }
+// Keys are kept only as hashes: a new key is shown once, in the answer that makes it.
+const RELAY_IP_CHECKS = ['off', 'warn', 'enforce'];
+function relaySettings() {
+  const r = config.relay || {};
+  return {
+    enabled: r.enabled === true,
+    ipCheck: RELAY_IP_CHECKS.includes(r.ipCheck) ? r.ipCheck : 'warn',
+    jamfRegion: typeof r.jamfRegion === 'string' && r.jamfRegion ? r.jamfRegion : 'us-all-regions',
+  };
+}
+let relayJamfIpsMemo = null;
+function relayJamfIps() {
+  if (!relayJamfIpsMemo) {
+    relayJamfIpsMemo = require('./lib/relay/jamf-ips').create({ dataDir: DATA_DIR, region: 'any' });
+    try { relayJamfIpsMemo.setRegion(relaySettings().jamfRegion); } catch { /* an unknown region: every region */ }
+  }
+  return relayJamfIpsMemo;
+}
+let relayEnricherMemo = null;
+function relayEnrich(stored, parsed) {
+  relayEnricherMemo ||= require('./lib/relay/enrich').create({
+    files: { computer: COMPUTERS_CACHE, mobile: MOBILE_CACHE }, load: loadCache, fleet,
+    requirements: () => displaySettings().requirements, siteName: id => siteNamesMemo.names[id] || null,
+  });
+  const fields = relayEnricherMemo.describe({ deviceKind: parsed.deviceKind, deviceId: parsed.deviceId, serial: parsed.serial });
+  if (fields) relayStore().addToEvent(stored.id, fields);
+}
+function relayView() {
+  const s = relaySettings(), now = Date.now();
+  const keys = (config.relay?.keys || []).filter(k => !k.retiresAt || k.retiresAt > now)
+    .map(k => ({ id: k.id, createdAt: k.createdAt, retiresAt: k.retiresAt || null }));
+  let counts = null;
+  if (relayOn() || fs.existsSync(path.join(DATA_DIR, 'relay.db'))) {
+    try { counts = relayStore().eventCounts(); } catch (err) { counts = { error: err.message }; }
+  }
+  return {
+    on: relayOn(), enabled: s.enabled, enabledByEnv: process.env.RELAY === 'on',
+    path: '/in/jamf', header: 'X-MDMLens-Key', keys, ipCheck: s.ipCheck, ipChecks: RELAY_IP_CHECKS,
+    jamfIps: relayJamfIps().info(), intake: relayIngest.stats(), counts,
+  };
+}
+function saveRelay(patch) {
+  config.relay = { ...(config.relay || {}), ...patch };
+  saveConfig();
+}
+
+app.get('/api/admin/relay', requireCan('readSettings'), (req, res) => res.json(relayView()));
+
+app.put('/api/admin/relay', requireCan('configure'), (req, res) => {
+  const b = req.body ?? {}, patch = {}, said = [], wasOn = relayOn();
+  if (b.enabled !== undefined) {
+    if (typeof b.enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be true or false.' });
+    patch.enabled = b.enabled;
+    said.push(`${b.enabled ? 'Turned on' : 'Turned off'} receiving Jamf webhooks`);
+  }
+  if (b.ipCheck !== undefined) {
+    if (!RELAY_IP_CHECKS.includes(b.ipCheck)) return res.status(400).json({ error: `ipCheck must be one of: ${RELAY_IP_CHECKS.join(', ')}.` });
+    patch.ipCheck = b.ipCheck;
+    said.push(`Set the Jamf Cloud address check to "${b.ipCheck}"`);
+  }
+  if (b.jamfRegion !== undefined) {
+    try { relayJamfIps().setRegion(String(b.jamfRegion)); } catch (err) { return res.status(400).json({ error: err.message }); }
+    patch.jamfRegion = String(b.jamfRegion);
+    said.push(`Set the Jamf Cloud region to ${patch.jamfRegion}`);
+  }
+  if (!said.length) return res.status(400).json({ error: 'Nothing to change.' });
+  saveRelay(patch);
+  for (const line of said) logAccess(req, 'changed', line);
+  if (!wasOn && relayOn()) relayStarted();
+  res.json(relayView());
+});
+
+// A new key. Keys made earlier keep working for a day, so each webhook in Jamf Pro can be updated.
+app.post('/api/admin/relay/keys', requireCan('configure'), (req, res) => {
+  const made = require('./lib/relay/ingest').makeKey(config.relay?.keys || []);
+  saveRelay({ keys: made.keys });
+  logAccess(req, 'changed', `Made a new key for Jamf webhooks (${made.record.id})`);
+  res.json({ key: made.key, id: made.record.id, ...relayView() });
+});
+
+app.delete('/api/admin/relay/keys/:id', requireCan('configure'), (req, res) => {
+  const keys = config.relay?.keys || [];
+  if (!keys.some(k => k.id === req.params.id)) return res.status(404).json({ error: 'That key no longer exists.' });
+  saveRelay({ keys: keys.filter(k => k.id !== req.params.id) });
+  logAccess(req, 'changed', `Removed a key for Jamf webhooks (${req.params.id})`);
+  res.json(relayView());
+});
+
+app.post('/api/admin/relay/jamf-ips/refresh', requireCan('configure'), async (req, res) => {
+  const r = await relayJamfIps().refresh();
+  if (r.error) return res.status(502).json({ error: `Could not fetch Jamf Cloud's address list: ${r.error}`, ...relayView() });
+  res.json({ changed: r.changed, added: r.added, removed: r.removed, ...relayView() });
+});
+
+// The event log. For now only the Owner, who sees every site; the page in
+// Settings (with site limits for Administrators) comes with the relay's UI.
+app.get('/api/admin/relay/events', requireCan('configure'), (req, res) => {
+  if (!relayOn() && !fs.existsSync(path.join(DATA_DIR, 'relay.db'))) return res.json({ rows: [], total: 0 });
+  const q = req.query, num = v => (v === undefined || v === '' ? undefined : Number(v));
+  const out = relayStore().listEvents({
+    status: q.status || undefined, type: q.type || undefined, deviceKind: q.deviceKind || undefined, deviceId: q.deviceId || undefined,
+    q: typeof q.q === 'string' ? q.q.slice(0, 200) : undefined, since: num(q.since), until: num(q.until), limit: num(q.limit), offset: num(q.offset),
+  });
+  res.json({ total: out.total, rows: out.rows.map(({ raw, ...e }) => e) });
+});
+
+app.get('/api/admin/relay/events/:publicId', requireCan('configure'), (req, res) => {
+  const e = relayOn() || fs.existsSync(path.join(DATA_DIR, 'relay.db')) ? relayStore().getEvent(req.params.publicId) : null;
+  if (!e) return res.status(404).json({ error: 'No such event (it may have passed its keep date).' });
+  res.json({ ...e, deliveries: relayStore().deliveriesFor(e.id) });
+});
+
 // ── Errors ───────────────────────────────────────────────────────────────────
 // Last in line: anything a route or the body parser throws is answered with a
 // short message and never with Express's own page, which shows the stack and
@@ -3491,18 +3632,27 @@ let relayStoreMemo = null;
 function relayStore() {
   return (relayStoreMemo ||= require('./lib/relay/store').open({ dataDir: DATA_DIR }));
 }
-if (relayOn()) {
+// The timers run always and do nothing while the relay is off, so turning it
+// on in Settings needs no restart.
+setInterval(() => {
+  if (!relayOn()) return;
+  try {
+    const r = relayStore().prune();
+    if (r.events) console.log(`[relay] Removed ${r.events} event${r.events === 1 ? '' : 's'} past their keep date`);
+  } catch (err) { console.warn('[relay] clean-up failed:', err.message); }
+}, 60 * 60 * 1000).unref();
+// Jamf Cloud's address list: once a day, and soon after the relay starts.
+const RELAY_IPS_FIRST_MS = testMs('RELAY_IPS_FIRST_MS', 30 * 1000);
+setInterval(() => { if (relayOn() && process.env.RELAY_JAMF_IPS !== 'off') relayJamfIps().refresh(); }, 24 * 60 * 60 * 1000).unref();
+function relayStarted() {
   try {
     const c = relayStore().eventCounts();
-    console.log(`[relay] On. ${c.total} event${c.total === 1 ? '' : 's'} received in the last 24 hours`);
+    const keys = (config.relay?.keys || []).length;
+    console.log(`[relay] On. ${c.total} event${c.total === 1 ? '' : 's'} received in the last 24 hours. ${keys ? '' : 'No key yet: make one in Settings before pointing Jamf Pro here.'}`.trim());
   } catch (err) { console.error('[relay] Could not open relay.db:', err.message); }
-  setInterval(() => {
-    try {
-      const r = relayStore().prune();
-      if (r.events) console.log(`[relay] Removed ${r.events} event${r.events === 1 ? '' : 's'} past their keep date`);
-    } catch (err) { console.warn('[relay] clean-up failed:', err.message); }
-  }, 60 * 60 * 1000).unref();
+  if (process.env.RELAY_JAMF_IPS !== 'off') setTimeout(() => relayJamfIps().refresh(), RELAY_IPS_FIRST_MS).unref();
 }
+if (relayOn()) relayStarted();
 
 settleJamfCertificate().catch(err => console.warn('[jamf] certificate check failed:', err.message));
 

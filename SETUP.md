@@ -797,6 +797,25 @@ Browser Integrity Check off and sets Security Level to Essentially Off. If Bot
 Fight Mode is on for the domain, watch Security › Events after the first
 webhook: a challenged webhook shows there, and never in MDMLens.
 
+**6. Tell MDMLens who the proxy is, then add the webhooks in Jamf Pro.**
+
+- MDMLens reads the caller's address from Cloudflare's `CF-Connecting-IP` header,
+  but only when the request comes straight from an address in `TRUST_PROXY`.
+  Through your reverse proxy that is the proxy's address, which `TRUST_PROXY`
+  should already name; through your own connector on the MDMLens host, add
+  `127.0.0.1`. Without it, every webhook seems to come from the proxy and the
+  address check below can't tell Jamf Cloud from anyone else.
+- In MDMLens, turn on receiving webhooks and make a key. The key is shown once;
+  MDMLens keeps only a hash of it. Making a new key keeps the old one working for
+  a day, so each webhook in Jamf Pro can be changed over.
+- MDMLens also checks the caller against its own copy of Jamf Cloud's addresses
+  (fetched daily): **warn** (the default) notes a stranger on the event,
+  **enforce** refuses it, **off** skips the check. Cloudflare's rule in step 4 is
+  the real fence; this one catches a rule that was changed or removed.
+- In Jamf Pro: Settings › Global › Webhooks › New, for each event you want:
+  Webhook URL `https://hooks.example.org/in/jamf`, Authentication Type **Header
+  Authentication** with `{"X-MDMLens-Key": "<the key>"}`, Content Type **JSON**.
+
 **Check it** from a computer outside your network:
 `curl -i https://hooks.example.org/` and `curl -i -X POST https://hooks.example.org/in/jamf`
 should both answer 403 (blocked by your rule). The first real event from Jamf

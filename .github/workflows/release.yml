@@ -37,7 +37,7 @@ jobs:
 
       - name: Check sources
         run: |
-          for f in server.js lib/*.js report_download/build-report.js public/shared/fleet.js; do node --check "$f"; done
+          for f in server.js lib/*.js lib/relay/*.js report_download/build-report.js public/shared/fleet.js; do node --check "$f"; done
           python3 -m py_compile report_download/render-doc.py
 
       - name: Tests

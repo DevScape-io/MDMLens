@@ -21,6 +21,15 @@ All notable changes to MDMLens are listed here. Versions follow
   consistent backups, which the deploy helper now uses; and a log line when the
   server is kept busy for more than a quarter of a second, to measure whether
   webhooks would have to wait during a refresh from Jamf Pro.
+- **Receiving Jamf Pro webhooks** (off until turned on): `POST /in/jamf`, outside
+  the signed-in pages, accepts JSON webhooks carrying the `X-MDMLens-Key` header.
+  Each is stored before it is answered (202), with its type, device, outcome and
+  time read from Jamf's payload, and the device's site, model, OS and compliance
+  as MDMLens knows them. Keys are kept as hashes and can be replaced with a day's
+  overlap; an address that keeps sending a wrong key is paused. The caller is
+  checked against Jamf Cloud's published addresses, fetched daily (warn, enforce
+  or off), with a log line when that list changes. Frequent events such as
+  check-ins are kept 3 days, others 30.
 
 ### Changed
 - **Compliance device lists** sit right under the figures and can be narrowed:
