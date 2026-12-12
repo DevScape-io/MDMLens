@@ -695,6 +695,70 @@ compose file's `ports:`. With the proxy elsewhere, add a `DOCKER-USER` firewall
 rule. A source checkout has `deploy/restrict-port.sh <proxy-address>`, which sets
 that rule up (`status` and `remove` too); see the README's "Build on the host".
 
+### Receiving Jamf webhooks through Cloudflare
+
+Jamf Cloud delivers webhooks from the internet. When MDMLens is not reachable
+from outside your network, a **Cloudflare Tunnel** lets them in without opening a
+port: a small connector on the MDMLens host dials out to Cloudflare, and
+Cloudflare forwards one hostname and one path to it. Everything else is refused
+at Cloudflare and never reaches your network.
+
+You need a domain on Cloudflare (the free plan is enough). The examples use
+`hooks.example.org`.
+
+**1. Make the tunnel.** In Cloudflare: Zero Trust › Networks › Tunnels › Create a
+tunnel › Cloudflared. Name it `mdmlens`. On the install page, copy only the long
+token after `--token`; don't run Cloudflare's install command.
+
+**2. Start the connector** on the MDMLens host:
+
+```bash
+cd ~/mdmlens
+sudo bash deploy/cloudflared.sh setup     # paste the token when asked; it is saved root-only
+sudo bash deploy/cloudflared.sh status
+```
+
+The tunnel then shows as Healthy in Cloudflare. It needs outbound port 7844
+(TCP and UDP) to Cloudflare. Nothing is published yet.
+
+**3. Publish only the webhook path**, once your MDMLens version receives webhooks.
+In the tunnel, add a public hostname (also called a published application route):
+
+| Field | Value |
+|---|---|
+| Subdomain, domain | `hooks`, `example.org` |
+| Path | `^/in/jamf$` |
+| Service | `HTTP`, `127.0.0.1:3000` |
+
+Requests for any other path on that hostname get a 404 from Cloudflare.
+
+**4. Let only Jamf Cloud call it.** Security › WAF › Custom rules › Create rule,
+action **Block**, with this expression (Edit expression). The addresses are
+Jamf Cloud's outbound addresses for the US (`jamf_pro_cloud`, `us-all-regions`
+in Jamf's list, https://engineering.jamf.com/tc-docs-public-ip-lists/public-ips.json);
+use your region's if your Jamf Pro is hosted elsewhere:
+
+```
+(http.host eq "hooks.example.org" and (
+  not ip.src in {140.150.102.9 140.150.102.10 140.150.102.11 140.150.102.15 140.150.102.16 140.150.102.17 140.150.103.3 140.150.103.4 140.150.103.5 140.150.103.6 140.150.103.7 140.150.103.8}
+  or http.request.uri.path ne "/in/jamf"
+  or http.request.method ne "POST"))
+```
+
+Jamf can change these addresses. MDMLens checks its copy of the list every day
+and warns on the Jamf webhooks page when the rule no longer matches it.
+
+**5. Don't let Cloudflare challenge Jamf.** Jamf Pro can't solve a challenge. Under
+Rules › Configuration Rules, add a rule for `hooks.example.org` that turns
+Browser Integrity Check off and sets Security Level to Essentially Off. If Bot
+Fight Mode is on for the domain, watch Security › Events after the first
+webhook: a challenged webhook shows there, and never in MDMLens.
+
+**Check it** from a computer outside your network:
+`curl -i https://hooks.example.org/` and `curl -i -X POST https://hooks.example.org/in/jamf`
+should both answer 403 (blocked by your rule). The first real event from Jamf
+Pro appears in Settings › Event log.
+
 ### Locked out
 
 - **Forgot a password:** an owner or administrator resets it (User accounts →
