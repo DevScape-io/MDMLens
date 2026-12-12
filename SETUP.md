@@ -113,7 +113,7 @@ docker run --rm -v mdmlens-data:/data -v "$PWD":/backup debian:stable-slim \
 
 ### Running without Docker (development)
 
-You need Node.js 22 or newer:
+You need Node.js 24 or newer:
 
 ```bash
 npm install

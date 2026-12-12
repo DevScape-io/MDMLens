@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim
+FROM node:24-bookworm-slim
 
 # System Python + curl (curl is used by the deploy health check).
 # libatomic1: required by the Node binary bundled inside Playwright.

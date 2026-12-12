@@ -173,7 +173,7 @@ same host, publish it on loopback only by changing the `ports:` line to:
 
 ### Without Docker
 
-Running without Docker is for development. You need Node.js 22 or newer:
+Running without Docker is for development. You need Node.js 24 or newer:
 
 ```bash
 npm install
