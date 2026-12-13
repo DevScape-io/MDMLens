@@ -904,6 +904,37 @@ It is tried on a sample message when saved, and refused if it isn't valid JSON.
    `device.jamf_link`, `policy.id`, `group.name`, `patch.title` and more (Insert a
    field); everything Jamf Pro sent is under `jamf`, e.g. `{{ jamf.event.policyId }}`.
    Times: `{{ event.time | date: "%b %-d, %-I:%M %p" }}`.
+
+   **Slack and Teams** get a richer layout, made one of two ways:
+   - **Builder** (the default): the title as a heading, the message (without
+     the site/model and time lines when it is the standard one), the **fields**
+     you pick as label–value pairs (at most 10; empty ones are left out), the
+     links as **buttons** (or a line of links) and a **footer** with the time and
+     event ID. High importance adds `@here` in Slack and a red outline in Teams.
+   - **Code**: the JSON itself, in Liquid: a Slack `blocks` list (or
+     `{ "blocks": …, "text": … }`) and a Teams Adaptive Card. Leave one empty to
+     use the builder for it; **Start from the builder** fills in the builder's
+     layout as code. Besides the fields above: `title`, `text` (the message),
+     `facts` (the fields picked, each `label` and `value`), `footer`, `links`
+     (`title`, `url`), `importance` and `mention` (Slack's @here applies). A
+     collected message has `collected` (true), `count` and `events` (each with
+     `title`, `text`, `facts`, `links`, `event` and `device`). Put values in with
+     `{{ title | json }}`, or inside a string with `json_text`;
+     `slack_escape` escapes `& < >` for Slack's mrkdwn, e.g.
+     `"text": "*{{ device.name | slack_escape | json_text }}* failed"`.
+     The code is checked against a sample event and a sample collected message
+     when saved (valid JSON, Slack's limits: 50 blocks, 150-character headers,
+     3,000-character sections, 10 fields, 75-character buttons). If it still
+     fails when sending, the builder's layout goes instead, with a line saying
+     why. Design in [Block Kit Builder](https://app.slack.com/block-kit-builder)
+     or the [Adaptive Cards Designer](https://adaptivecards.io/designer/), then
+     paste and swap in fields.
+
+   The preview shows Slack, Teams and the plain message (email, ntfy, Pushover,
+   Discord), with the JSON sent. It is close to what each app shows, not exact;
+   **Send a test** is the real thing. Slack link buttons on an incoming webhook
+   may show a small warning icon after a click (Slack expects an app to answer
+   it); the link still opens. Untick **Links as buttons** to avoid it.
 3. **Send to**: the destinations, the importance, and:
    - **At most** N messages per M minutes, per device or for the whole route (so
      a policy failing in a loop sends once).

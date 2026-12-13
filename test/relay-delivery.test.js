@@ -142,7 +142,8 @@ describe('destinations', () => {
     assert.match(dests.FORMAT.slack(msg, { settings: {} }).text, /^<!here> \*Policy failed: &lt;Lab&gt; &amp; Mac\*\nNorth\n<https:\/\/m\.example\.org\/#\/computers\/1\|Open>$/);
     assert.ok(!dests.FORMAT.slack(msg, { settings: { mention: false } }).text.includes('<!here>'));
     const card = dests.FORMAT.teams(msg).attachments[0].content;
-    assert.equal(card.body[0].color, 'Attention');
+    assert.equal(card.body[0].style, 'attention');
+    assert.equal(card.body[0].items[0].color, 'Attention');
     assert.equal(card.actions[0].url, 'https://m.example.org/#/computers/1');
     assert.deepEqual(dests.FORMAT.discord(msg).allowed_mentions, { parse: [] });
     const n = dests.FORMAT.ntfy(msg, { settings: { topic: 't' } });
@@ -357,5 +358,81 @@ describe('phase 5: quiet hours, collecting, alerts, Pushover, PagerDuty, JSON bo
     assert.deepEqual(out, { text: 'A "quoted" title', high: 'high', id: 'evt_9' });
     assert.throws(() => dests.clean('http', { url: 'https://hooks.example.org/x', body: '{"text": {{ title }}}' }), /not valid JSON/);
     assert.deepEqual(dests.clean('http', { url: 'https://hooks.example.org/x', body: '  ' }).settings, {});
+  });
+});
+
+describe('Slack and Teams: the layout builder and route code', () => {
+  const rich = require('../lib/relay/rich');
+  const send = async (spec, over) => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    return router.message(router.cleanSpec({ events: ['ComputerPolicyFinished'], importance: 'high', ...spec }), event(st, over), settings());
+  };
+
+  test('the builder: header, summary, fields, buttons and footer, within Slack\'s limits', async () => {
+    const m = await send({});
+    const p = dests.FORMAT.slack(m, { settings: {} });
+    assert.match(p.text, /^<!here> \*Policy failed: Lab Mac\*/);              // the notification text is as before
+    assert.deepEqual(p.blocks.map(b => b.type), ['header', 'section', 'section', 'actions', 'context']);
+    assert.equal(p.blocks[0].text.text, 'Policy failed: Lab Mac');
+    assert.equal(p.blocks[1].text.text, '<!here> Policy ID 12. Not meeting the compliance baseline.');   // no site/model line: those are fields
+    assert.deepEqual(p.blocks[2].fields.map(f => f.text), ['*Site*\nNorth', '*Model*\nMacBook Air']);     // empty OS and user left out
+    assert.equal(p.blocks[3].elements[0].url, 'https://mdmlens.example.org/#/computers/11');
+    assert.equal(p.blocks[3].elements[0].style, 'primary');
+    assert.equal(p.blocks[4].elements[0].text, 'Dec 12, 9:00 AM · ' + m.data.id);                        // in the route's time zone
+    assert.equal(rich.checkSlack(p), null);
+    const card = dests.FORMAT.teams(m).attachments[0].content;
+    assert.equal(card.body[0].items.find(x => x.type === 'FactSet').facts[0].title, 'Site');
+    assert.equal(card.actions.length, 2);
+
+    const long = await send({ title: 'x'.repeat(300), layout: { facts: ['device.serial', 'event.outcome'], buttons: false, footer: false } });
+    const q = dests.FORMAT.slack(long, { settings: { mention: false } });
+    assert.equal(q.blocks[0].text.text.length, 150);
+    assert.deepEqual(q.blocks.map(b => b.type), ['header', 'section', 'section', 'section']);           // links as a line, no footer
+    assert.match(q.blocks[3].text.text, /^<https:\/\/mdmlens\.example\.org\/#\/computers\/11\|Open in MDMLens>/);
+    assert.deepEqual(q.blocks[2].fields.map(f => f.text), ['*Serial number*\nC02', '*Result*\nFailed']);
+    assert.ok(!dests.FORMAT.teams(long).attachments[0].content.actions);
+    assert.throws(() => router.cleanSpec({ events: ['ComputerAdded'], layout: { facts: Object.keys(rich.FACTS) } }), /at most 10 fields/);
+  });
+
+  test('route code: Liquid JSON for Slack and Teams, checked when saved', async () => {
+    const slack = '[{"type": "section", "text": {"type": "mrkdwn", "text": "{% if mention %}<!here> {% endif %}*{{ device.name | slack_escape | json_text }}* failed policy {{ policy.id }}"}}]';
+    const teams = '{"type": "AdaptiveCard", "version": "1.5", "body": [{"type": "TextBlock", "text": {{ title | json }}}]}';
+    const m = await send({ code: { slack, teams } }, { subject: 'Lab <Mac>' });
+    const p = dests.FORMAT.slack(m, { settings: {} });
+    assert.deepEqual(p.blocks, [{ type: 'section', text: { type: 'mrkdwn', text: '<!here> *Lab &lt;Mac&gt;* failed policy 12' } }]);
+    assert.match(p.text, /^Policy failed: Lab &lt;Mac&gt;/);              // a fallback text is added when the code has none
+    assert.equal(dests.FORMAT.teams(m).attachments[0].content.body[0].text, 'Policy failed: Lab <Mac>');
+    for (const [code, re] of [
+      [{ slack: '{"blocks": [{{ title }}]}' }, /Slack code has a problem: .*not valid JSON/],
+      [{ slack: JSON.stringify({ blocks: Array(51).fill({ type: 'divider' }) }) }, /at most 50 blocks/],
+      [{ slack: '{"blocks": [{"type": "header", "text": {"type": "mrkdwn", "text": "x"}}]}' }, /plain_text/],
+      [{ teams: '{"type": "message"}' }, /Teams code has a problem: .*Adaptive Card/],
+      [{ slack: '{"blocks": [{"type": "section", "text": {"type": "mrkdwn", "text": {{ events[1].title | json }}}}]}' }, /for a collected message|valid JSON/],
+    ]) assert.throws(() => router.cleanSpec({ events: ['ComputerAdded'], code }), re, JSON.stringify(code));
+    assert.equal(router.cleanSpec({ events: ['ComputerAdded'], code: { slack: ' ', teams: '' } }).code, null);
+    assert.ok(rich.cleanCode({ slack: rich.STARTER.slack, teams: rich.STARTER.teams }), 'the starters are valid code');
+  });
+
+  test('code that fails when sent falls back to the builder, saying why', async () => {
+    const m = await send({ code: { slack: '[{"type": "section", "text": {"type": "mrkdwn", "text": {{ title | json }}}}]' } });
+    m.vars.title = '';                                         // e.g. an empty value the sample did not have
+    const r = rich.build('slack', m, { mention: false });
+    assert.match(r.problem, /section.*1 to 3,000/);
+    assert.equal(r.payload.blocks[0].type, 'header');
+    assert.match(r.payload.blocks.find(b => b.type === 'context').elements[0].text, /Slack code could not be used/);
+  });
+
+  test('a collected batch: one builder message, and route code sees every event', async () => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    const spec = router.cleanSpec({ events: ['ComputerPolicyFinished'], code: { slack: '{"blocks": [{"type": "section", "text": {"type": "mrkdwn", "text": "{{ count }}: {% for e in events %}{{ e.device.name | json_text }} {% endfor %}"}}]}' } });
+    const msgs = [await router.message(spec, event(st, { subject: 'A' }), settings()), await router.message(spec, event(st, { subject: 'B' }), settings())];
+    msgs.forEach(x => { x.collect = { route: 'Failed', link: 'https://mdmlens.example.org/#/settings/events' }; });
+    const c = workerLib.combine(msgs);
+    assert.equal(c.vars.collected, true);
+    assert.equal(dests.FORMAT.slack(c, { settings: {} }).blocks[0].text.text, '2: A B ');
+    const plain = workerLib.combine(msgs.map(({ code, vars, ...x }) => x));
+    const p = dests.FORMAT.slack(plain, { settings: {} });
+    assert.equal(p.blocks[0].text.text, 'Failed: 2 events');
+    assert.equal(p.blocks.at(-1).elements[0].text, '2 events collected');
   });
 });

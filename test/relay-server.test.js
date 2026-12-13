@@ -233,6 +233,19 @@ describe('server: routes and destinations', () => {
     assert.equal(pv.json.matches7d, 1);
     assert.equal(pv.json.message.title, 'Policy failed: Lab Mac');
     assert.equal((await api(server, 'POST', '/api/admin/relay/routes/preview', { spec: { events: ['X'], title: '{% if %}' } })).status, 400);
+    // …and shows what Slack and Teams would get, from the layout or the route's own code.
+    assert.equal(pv.json.formats.slack.payload.blocks[0].text.text, 'Policy failed: Lab Mac');
+    assert.equal(pv.json.formats.teams.payload.attachments[0].content.type, 'AdaptiveCard');
+    assert.equal(pv.json.message.vars, undefined);
+    const coded = await api(server, 'POST', '/api/admin/relay/routes/preview', { spec: { events: ['ComputerPolicyFinished'], layout: { facts: ['device.serial'] },
+      code: { slack: '[{"type": "section", "text": {"type": "mrkdwn", "text": "{{ facts[0].label | json_text }}: {{ facts[0].value | json_text }}"}}]' } } });
+    assert.equal(coded.json.formats.slack.payload.blocks[0].text.text, 'Serial number: C02XYZ');
+    assert.equal(coded.json.formats.slack.problem, null);
+    const bad = await api(server, 'POST', '/api/admin/relay/routes/preview', { spec: { events: ['ComputerPolicyFinished'], code: { teams: '{"type": "message"}' } } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.json.error, /Teams code has a problem/);
+    const richView = (await api(server, 'GET', '/api/admin/relay/routes')).json.rich;
+    assert.ok(richView.facts.length && richView.starters.slack.includes('"blocks"') && richView.layout.buttons === true);
 
     // Send again re-queues a delivered event's nothing, and routes an unrouted one again (still nothing matches).
     const ok = ev.find(r => r.outcome === 'success');

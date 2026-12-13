@@ -51,6 +51,45 @@ const CSS = `
 .mdm .rl-click { cursor: pointer; }
 .mdm .rl-click:hover { background: var(--surface-2); }
 .mdm .rl-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.mdm .rl-rich { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: var(--bw) solid var(--border); border-radius: 10px; min-width: 0; }
+.mdm .rl-rich-h { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mdm .rl-rich-h > :first-child { flex: 1 1 220px; min-width: 0; }
+.mdm .rl-code { min-height: 260px; font-size: 12px; line-height: 1.5; white-space: pre; tab-size: 2; }
+.mdm .rl-pv { border: var(--bw) solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.45; }
+.mdm .rl-pv-app { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.mdm .rl-pv-avatar { width: 28px; height: 28px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); display: inline-grid; place-items: center; font-weight: 700; flex: none; }
+.mdm .rl-pv-tag { font-size: 10px; font-weight: 600; padding: 1px 4px; border-radius: 3px; background: var(--surface-2); color: var(--text-3); }
+.mdm .rl-pv-img, .mdm .rl-pv-unknown { padding: 8px 10px; border-radius: 6px; background: var(--surface-2); color: var(--text-3); font-size: 12px; }
+.mdm .rl-sl-header { font-size: 17px; font-weight: 700; }
+.mdm .rl-sl-text, .mdm .rl-tm-text { white-space: pre-wrap; }
+.mdm .rl-sl-section { display: flex; gap: 12px; align-items: flex-start; }
+.mdm .rl-sl-section > :first-child { flex: 1 1 auto; min-width: 0; }
+.mdm .rl-sl-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+.mdm .rl-sl-context { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--text-3); }
+.mdm .rl-sl-actions, .mdm .rl-tm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.mdm .rl-sl-btn, .mdm .rl-tm-btn { border: var(--bw) solid var(--border-strong); border-radius: 6px; padding: 4px 12px; font-weight: 600; font-size: 13px; }
+.mdm .rl-sl-btn.primary { background: var(--ok); border-color: var(--ok); color: var(--on-accent); }
+.mdm .rl-sl-btn.danger { color: var(--bad); border-color: var(--bad); }
+.mdm .rl-sl-mention { background: var(--warn-soft); border-radius: 3px; padding: 0 2px; }
+.mdm .rl-sl-divider { border: 0; border-top: var(--bw) solid var(--border); margin: 2px 0; width: 100%; }
+.mdm .rl-pv code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 12px; background: var(--surface-2); padding: 0 3px; border-radius: 3px; }
+.mdm .rl-tm-card { display: flex; flex-direction: column; gap: 8px; border: var(--bw) solid var(--border); border-radius: 8px; padding: 12px; }
+.mdm .rl-tm-text.bold { font-weight: 600; }
+.mdm .rl-tm-text.big { font-size: 16px; }
+.mdm .rl-tm-text.small { font-size: 12px; }
+.mdm .rl-tm-text.subtle { color: var(--text-3); }
+.mdm .rl-tm-text.attention { color: var(--bad); }
+.mdm .rl-tm-text.good { color: var(--ok); }
+.mdm .rl-tm-text.warning { color: var(--warn); }
+.mdm .rl-tm-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; }
+.mdm .rl-tm-fact-t { font-weight: 600; }
+.mdm .rl-tm-container { display: flex; flex-direction: column; gap: 8px; }
+.mdm .rl-tm-container.s-attention { border: 2px solid var(--bad); border-radius: 8px; padding: 10px; background: var(--bad-soft); }
+.mdm .rl-tm-container.s-good { border: 2px solid var(--ok); border-radius: 8px; padding: 10px; background: var(--ok-soft); }
+.mdm .rl-tm-container.s-warning { border: 2px solid var(--warn); border-radius: 8px; padding: 10px; background: var(--warn-soft); }
+.mdm .rl-tm-container.s-emphasis, .mdm .rl-tm-container.s-accent { border-radius: 8px; padding: 10px; background: var(--surface-2); }
+.mdm .rl-tm-cols { display: flex; gap: 12px; }
+.mdm .rl-tm-cols > * { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 @media (max-width: 899.98px) { .mdm .rl-split { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 599.98px) {
   .mdm .rl-cond { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -401,6 +440,91 @@ function routeWhen(r, v) {
   return [ev, cs].filter(Boolean);
 }
 
+/* ── Previews of what Slack and Teams show (close, not exact) ── */
+const safeUrl = u => (/^https?:\/\//i.test(String(u || '')) ? String(u) : null);
+const unSlack = t => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+// Slack's mrkdwn: *bold* _italic_ ~strike~ `code` <url|words> <!here>.
+function mrkdwn(text) {
+  const out = [], re = /<([^>|]+)(?:\|([^>]*))?>|(?<![\w*])\*([^*\n]+)\*(?![\w*])|(?<![\w_])_([^_\n]+)_(?![\w_])|(?<![\w~])~([^~\n]+)~(?![\w~])|`([^`\n]+)`/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(unSlack(text.slice(last, m.index)));
+    if (m[1] !== undefined) {
+      const t = m[1];
+      if (/^[!@#]/.test(t)) out.push(h('span', { class: 'rl-sl-mention' }, t[0] === '!' ? `@${t.slice(1).split(/[\^|]/)[0]}` : t));
+      else { const u = safeUrl(t); out.push(u ? h('a', { class: 'link', href: u, target: '_blank', rel: 'noopener noreferrer' }, unSlack(m[2] || t)) : unSlack(m[2] || t)); }
+    } else if (m[3] !== undefined) out.push(h('b', mrkdwn(m[3])));
+    else if (m[4] !== undefined) out.push(h('i', mrkdwn(m[4])));
+    else if (m[5] !== undefined) out.push(h('s', mrkdwn(m[5])));
+    else out.push(h('code', unSlack(m[6])));
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(unSlack(text.slice(last)));
+  return out;
+}
+const slackText = t => (!t ? null : t.type === 'mrkdwn' ? mrkdwn(String(t.text ?? '')) : String(t.text ?? ''));
+const richTextOf = x => (Array.isArray(x) ? x.map(richTextOf).join('') : x && typeof x === 'object' ? (typeof x.text === 'string' ? x.text : richTextOf(x.elements || [])) : '');
+function slackElement(el) {
+  if (el?.type === 'button') return h('span', { class: ['rl-sl-btn', el.style] }, String(el.text?.text ?? ''));
+  if (el?.type === 'image') return h('span', { class: 'rl-pv-img' }, `Image: ${el.alt_text || ''}`);
+  return h('span', { class: 'rl-pv-unknown' }, `${el?.type || '?'} (not shown here)`);
+}
+function slackBlock(b) {
+  switch (b?.type) {
+    case 'header': return h('div', { class: 'rl-sl-header' }, String(b.text?.text ?? ''));
+    case 'section': return h('div', { class: 'rl-sl-section' },
+      h('div', { class: 'stack', style: '--gap: 6px' }, b.text ? h('div', { class: 'rl-sl-text' }, slackText(b.text)) : null,
+        Array.isArray(b.fields) ? h('div', { class: 'rl-sl-fields' }, b.fields.map(f => h('div', { class: 'rl-sl-text' }, slackText(f)))) : null),
+      b.accessory ? slackElement(b.accessory) : null);
+    case 'context': return h('div', { class: 'rl-sl-context' }, (b.elements || []).map(el => (el?.type === 'image' ? slackElement(el) : h('span', { class: 'rl-sl-text' }, slackText(el)))));
+    case 'divider': return h('hr', { class: 'rl-sl-divider' });
+    case 'actions': return h('div', { class: 'rl-sl-actions' }, (b.elements || []).map(slackElement));
+    case 'image': return h('div', { class: 'rl-pv-img' }, `Image: ${b.alt_text || b.title?.text || ''}`);
+    case 'markdown': return h('div', { class: 'rl-sl-text' }, String(b.text ?? ''));
+    case 'rich_text': return h('div', { class: 'rl-sl-text' }, richTextOf(b.elements || []));
+    default: return h('div', { class: 'rl-pv-unknown' }, `${b?.type || '?'} block (not shown in this preview)`);
+  }
+}
+function slackView(p) {
+  return h('div', { class: 'rl-pv', dataset: { pv: 'slack' } },
+    h('div', { class: 'rl-pv-app' }, h('span', { class: 'rl-pv-avatar' }, 'M'), h('b', 'MDMLens'), h('span', { class: 'rl-pv-tag' }, 'APP')),
+    Array.isArray(p?.blocks) ? p.blocks.map(slackBlock) : h('div', { class: 'rl-sl-text' }, mrkdwn(String(p?.text ?? ''))));
+}
+// Teams text: **bold**, _italic_ and [words](url).
+function mdLite(text) {
+  const out = [], re = /\*\*([^*\n]+)\*\*|_([^_\n]+)_|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m[1] !== undefined) out.push(h('b', m[1]));
+    else if (m[2] !== undefined) out.push(h('i', m[2]));
+    else { const u = safeUrl(m[4]); out.push(u ? h('a', { class: 'link', href: u, target: '_blank', rel: 'noopener noreferrer' }, m[3]) : m[3]); }
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+const teamsButtons = list => h('div', { class: 'rl-tm-actions' }, (list || []).map(a => h('span', { class: 'rl-tm-btn' }, String(a?.title || a?.type || ''))));
+function teamsEl(x) {
+  switch (x?.type) {
+    case 'TextBlock': return h('div', { class: ['rl-tm-text', x.weight === 'Bolder' && 'bold', /^(Medium|Large|ExtraLarge)$/.test(x.size || '') && 'big', x.size === 'Small' && 'small',
+      x.isSubtle && 'subtle', { Attention: 'attention', Good: 'good', Warning: 'warning' }[x.color]] }, mdLite(String(x.text ?? '')));
+    case 'FactSet': return h('div', { class: 'rl-tm-facts' }, (x.facts || []).map(f => [h('div', { class: 'rl-tm-fact-t' }, String(f?.title ?? '')), h('div', String(f?.value ?? ''))]));
+    case 'Container': return h('div', { class: ['rl-tm-container', x.style && `s-${x.style}`] }, (x.items || []).map(teamsEl));
+    case 'ColumnSet': return h('div', { class: 'rl-tm-cols' }, (x.columns || []).map(c => h('div', (c?.items || []).map(teamsEl))));
+    case 'Image': return h('div', { class: 'rl-pv-img' }, `Image: ${x.altText || ''}`);
+    case 'ActionSet': return teamsButtons(x.actions);
+    case 'RichTextBlock': return h('div', { class: 'rl-tm-text' }, (x.inlines || []).map(i => (typeof i === 'string' ? i : String(i?.text ?? ''))));
+    default: return h('div', { class: 'rl-pv-unknown' }, `${x?.type || '?'} (not shown in this preview)`);
+  }
+}
+function teamsView(p) {
+  const card = p?.attachments?.[0]?.content || {};
+  return h('div', { class: 'rl-pv', dataset: { pv: 'teams' } },
+    h('div', { class: 'rl-pv-app' }, h('span', { class: 'rl-pv-avatar' }, 'W'), h('b', 'Workflows')),
+    h('div', { class: 'rl-tm-card' }, (card.body || []).map(teamsEl), card.actions?.length ? teamsButtons(card.actions) : null));
+}
+
 function routesList(S, v, dv) {
   const phone = S.phone, ro = !can('configure');
   const destName = id => { const d = dv.destinations.find(x => x.id === id); return d ? `${d.typeLabel} ${d.name}` : 'Removed'; };
@@ -433,6 +557,9 @@ function routesList(S, v, dv) {
 function routeEditor(S, v, dv, route) {
   const phone = S.phone, ro = !can('configure'), touch = phone;
   const spec = JSON.parse(JSON.stringify(route ? route.spec : { events: [], match: 'all', conditions: [], title: '', body: '', importance: 'normal', limit: null, quiet: null, collect: null }));
+  const rv = v.rich || { facts: [], layout: { facts: [], buttons: true, footer: true }, starters: { slack: '', teams: '' }, maxFacts: 10 };
+  const layout = JSON.parse(JSON.stringify(spec.layout || rv.layout));
+  let mode = spec.code ? 'code' : 'builder', pvTab = 'slack', lastPreview = null;
   const chosen = new Set(route ? route.destinationIds : []);
   const name = field({ label: 'Name', value: route ? route.name : '', maxlength: 80, placeholder: 'For example: Failed policies', disabled: ro, touch });
   const err = h('div', { class: 'admin-slot' });
@@ -505,7 +632,58 @@ function routeEditor(S, v, dv, route) {
   const inserts = ro ? null : h('details', h('summary', { class: 'link' }, 'Insert a field'),
     h('div', { class: 'rl-chips', style: 'margin-top: 8px' }, v.templateFields.filter(x => x !== 'jamf').map(t => h('button', { type: 'button', class: 'pill', onmousedown: e => e.preventDefault(), onclick: () => insert(t) }, t)),
       h('span', { class: 'label' }, 'Everything Jamf Pro sent is in ', h('span', { class: 'mono' }, '{{ jamf.event… }}'), '. The alert. fields are for MDMLens alerts.')));
-  const previewBox = h('div', { class: 'rl-msg', 'aria-live': 'polite' }, h('span', { class: 'label' }, 'The preview appears once an event matches.'));
+  const previewBox = h('div', { class: 'stack', style: '--gap: 8px', 'aria-live': 'polite' }, h('span', { class: 'label' }, 'The preview appears once an event matches.'));
+  const later = () => { clearTimeout(later.t); later.t = setTimeout(preview, 500); };
+
+  // ── Slack and Teams: the builder's layout, or the route's own JSON ──
+  const factBox = h('div', { class: 'rl-chips', role: 'group', 'aria-label': 'Fields' });
+  function drawFacts() {
+    setChildren(factBox, rv.facts.map(f => h('button', { type: 'button', class: ['pill', touch && 'pill-touch'], disabled: ro, 'aria-pressed': String(layout.facts.includes(f.key)), dataset: { fact: f.key },
+      onclick: () => {
+        if (layout.facts.includes(f.key)) layout.facts = layout.facts.filter(k => k !== f.key);
+        else if (layout.facts.length >= rv.maxFacts) return toast(`Slack shows at most ${rv.maxFacts} fields.`);
+        else layout.facts = rv.facts.map(x => x.key).filter(k => k === f.key || layout.facts.includes(k));
+        drawFacts(); later();
+      } }, f.label)));
+  }
+  const btnCheck = checkbox('Links as buttons', { checked: layout.buttons !== false, disabled: ro, onchange: e => { layout.buttons = e.target.checked; later(); } });
+  const footCheck = checkbox('A footer with the time and event ID', { checked: layout.footer !== false, disabled: ro, onchange: e => { layout.footer = e.target.checked; later(); } });
+  const codeField = (kind, name, toolName, toolUrl) => {
+    const f = field({ label: `${name} JSON`, tag: 'textarea', mono: true, disabled: ro, rows: 14, maxlength: 20000, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off',
+      placeholder: `Empty: the builder's layout goes to ${name}.`, class: ['field', 'mono', 'rl-code'] });
+    f.input.value = spec.code?.[kind] || '';
+    f.input.addEventListener('input', later);
+    const start = ro ? null : h('button', { type: 'button', class: 'btn', onclick: async () => {
+      if (f.input.value.trim() && !await confirmDialog({ title: `Replace the ${name} JSON?`, confirm: 'Replace', text: "It is replaced by the builder's layout written as code." })) return;
+      f.input.value = rv.starters[kind]; later();
+    } }, 'Start from the builder');
+    return { kind, input: f.input, el: h('div', { class: 'stack', style: '--gap: 6px' }, f.el,
+      h('div', { class: 'admin-inline' }, start, h('a', { class: 'link', href: toolUrl, target: '_blank', rel: 'noopener noreferrer' }, `${toolName} ↗`))) };
+  };
+  const slackCode = codeField('slack', 'Slack', 'Block Kit Builder', 'https://app.slack.com/block-kit-builder');
+  const teamsCode = codeField('teams', 'Teams', 'Adaptive Cards Designer', 'https://adaptivecards.io/designer/');
+  const modeBox = h('div', { class: 'rl-chips', role: 'group', 'aria-label': 'How the Slack and Teams message is made' });
+  const richBody = h('div', { class: 'stack', style: '--gap: 12px' });
+  function drawRich() {
+    setChildren(modeBox, [['builder', 'Builder'], ['code', 'Code']].map(([k, t]) => h('button', { type: 'button', class: ['pill', touch && 'pill-touch'], disabled: ro && k !== mode, 'aria-pressed': String(mode === k), dataset: { mode: k },
+      onclick: () => { if (mode === k) return; mode = k; drawRich(); later(); } }, t)));
+    const fieldsPart = h('div', h('div', { class: 'field-label' }, 'Fields'), factBox,
+      h('div', { class: 'field-help' }, `Shown as label and value pairs; empty ones are left out. At most ${rv.maxFacts}.`));
+    setChildren(richBody, mode === 'builder'
+      ? [fieldsPart, h('div', { class: 'stack', style: '--gap: 2px' }, btnCheck.el, footCheck.el),
+        h('div', { class: 'field-help' }, 'The title is the heading and the message its text. Email, ntfy, Pushover and Discord get the title and message as they are.')]
+      : [h('div', { class: 'field-help' }, 'The JSON Slack or Teams receives, with Liquid. Leave one empty to use the builder for it. Besides the fields under Insert a field: ',
+        ['title', 'text', 'facts', 'footer', 'links', 'importance', 'mention'].map((x, i) => [i ? ', ' : '', h('span', { class: 'mono' }, x)]),
+        '; for a collected message ', h('span', { class: 'mono' }, 'collected'), ', ', h('span', { class: 'mono' }, 'count'), ' and ', h('span', { class: 'mono' }, 'events'),
+        '. Put values in with ', h('span', { class: 'mono' }, '{{ title | json }}'), ', or inside a string with ', h('span', { class: 'mono' }, 'json_text'),
+        '; ', h('span', { class: 'mono' }, 'slack_escape'), " escapes text for Slack. It's checked with a sample event when you save; if it fails when sending, the builder's layout goes instead."),
+      slackCode.el, teamsCode.el, fieldsPart]);
+  }
+  drawFacts(); drawRich();
+  const richCard = h('div', { class: 'rl-rich' },
+    h('div', { class: 'rl-rich-h' }, h('div', h('h3', { class: 'h3' }, 'Slack and Teams'),
+      h('div', { class: 'label' }, 'Block Kit for Slack, an Adaptive Card for Teams.')), modeBox),
+    richBody);
 
   // ── 3 Send to ──
   const destBox = h('div', { class: 'stack', style: '--gap: 4px' },
@@ -513,7 +691,7 @@ function routeEditor(S, v, dv, route) {
       !d.enabled ? h('span', { class: 'label' }, ' · paused') : d.health?.last?.status === 'failed' ? [' ', chip('Failing', 'bad')] : null),
     { checked: chosen.has(d.id), disabled: ro, onchange: e => { if (e.target.checked) chosen.add(d.id); else chosen.delete(d.id); } }).el)
       : h('div', { class: 'sub' }, 'No destinations yet. ', h('a', { class: 'link', href: sectionHref('destinations') }, 'Add one'), ' first.'));
-  const imp = field({ label: 'Importance', tag: 'select', disabled: ro, touch, help: 'High: ntfy rings, Slack adds @here, Teams shows the title in red.',
+  const imp = field({ label: 'Importance', tag: 'select', disabled: ro, touch, help: 'High: ntfy rings, Slack adds @here, Teams outlines the card in red.',
     children: [['normal', 'Normal'], ['high', 'High']].map(([k, t]) => h('option', { value: k, selected: spec.importance === k }, t)) });
   imp.input.onchange = () => { spec.importance = imp.input.value; };
   const lim = spec.limit || { count: '', minutes: 10, per: 'device' };
@@ -548,16 +726,44 @@ function routeEditor(S, v, dv, route) {
     if (mine !== seq) return;
     matchCount.textContent = `${fmt(r.matches7d)} ${plural(r.matches7d, 'event')} in the last 7 days would have matched${r.scanned >= 5000 ? ' (of the latest 5,000)' : ''}.`;
     if (!r.message) return setChildren(previewBox, h('span', { class: 'label' }, 'No event in the last 7 days matches, so there is nothing to preview yet. Send a test once it is saved.'));
+    lastPreview = r;
+    drawPreview();
+  }
+  function drawPreview() {
+    const r = lastPreview;
+    if (!r) return;
+    const tabs = h('div', { class: 'rl-chips', role: 'group', 'aria-label': 'Preview for' }, [['slack', 'Slack'], ['teams', 'Teams'], ['plain', 'Email, ntfy and others']].map(([k, t]) =>
+      h('button', { type: 'button', class: ['pill', touch && 'pill-touch'], 'aria-pressed': String(pvTab === k), dataset: { pvtab: k }, onclick: () => { pvTab = k; drawPreview(); } }, t)));
+    let view;
+    if (pvTab === 'plain') {
+      view = h('div', { class: 'rl-msg' },
+        h('div', { class: 'rl-msg-title' }, r.message.importance === 'high' ? '❗ ' : '', r.message.title),
+        r.message.body ? h('div', { class: 'rl-msg-body' }, r.message.body) : null,
+        r.message.links.length ? h('div', { class: 'rl-chips' }, r.message.links.map(l => h('span', { class: 'link' }, l.title))) : null);
+    } else {
+      const f = r.formats?.[pvTab] || {};
+      const json = JSON.stringify(f.payload ?? null, null, 2);
+      const pre = h('pre', { class: 'rl-pre' }, json);
+      const builder = pvTab === 'slack' && Array.isArray(f.payload?.blocks)
+        ? h('a', { class: 'link', href: `https://app.slack.com/block-kit-builder#${encodeURIComponent(JSON.stringify({ blocks: f.payload.blocks }))}`, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Block Kit Builder ↗')
+        : null;
+      view = [
+        f.problem ? message('warn', `The route's ${pvTab === 'slack' ? 'Slack' : 'Teams'} code could not be used with this event: ${f.problem}. This is the builder's layout, which would go instead.`) : null,
+        pvTab === 'slack' ? slackView(f.payload) : teamsView(f.payload),
+        h('details', h('summary', { class: 'link' }, 'The JSON sent'), h('div', { class: 'stack', style: '--gap: 8px; margin-top: 8px' }, pre,
+          h('div', { class: 'admin-inline' }, copyButton(json, null, 'Copy JSON'), builder))),
+      ];
+    }
     setChildren(previewBox,
-      h('div', { class: 'label' }, `Preview with the event from ${whenText(r.event.receivedAt)} (${label(r.event.type)}${r.event.subject ? `, ${r.event.subject}` : ''})`),
-      h('div', { class: 'rl-msg-title' }, r.message.importance === 'high' ? '❗ ' : '', r.message.title),
-      r.message.body ? h('div', { class: 'rl-msg-body' }, r.message.body) : null,
-      r.message.links.length ? h('div', { class: 'rl-chips' }, r.message.links.map(l => h('span', { class: 'link' }, l.title))) : null);
+      h('div', { class: 'label' }, `Preview with the event from ${whenText(r.event.receivedAt)} (${label(r.event.type)}${r.event.subject ? `, ${r.event.subject}` : ''}). Close to what each shows, not exact.`),
+      tabs, view);
   }
   function readSpec() {
     const count = Number(limCount.value);
     const collect = Number(collectMin.value);
-    return { ...spec, title: titleF.input.value, body: bodyF.input.value, limit: count ? { count, minutes: Number(limMin.value) || 10, per: limPer.value } : null,
+    return { ...spec, title: titleF.input.value, body: bodyF.input.value, layout: { ...layout },
+      code: mode === 'code' ? { slack: slackCode.input.value, teams: teamsCode.input.value } : null,
+      limit: count ? { count, minutes: Number(limMin.value) || 10, per: limPer.value } : null,
       quiet: quietFrom.value || quietTo.value ? { from: quietFrom.value, to: quietTo.value } : null, collect: collect ? { minutes: collect } : null };
   }
 
@@ -615,7 +821,7 @@ function routeEditor(S, v, dv, route) {
     step(2, 'Message', h('div', { class: 'rl-split' },
       h('div', { class: 'stack', style: '--gap: 12px' }, titleF.el, bodyF.el, inserts,
         ro ? null : h('div', h('button', { type: 'button', class: 'link link-btn', onclick: () => { titleF.input.value = ''; bodyF.input.value = ''; spec.title = ''; spec.body = ''; preview(); } }, 'Use the standard message'))),
-      h('div', { class: 'stack', style: '--gap: 8px' }, h('div', { class: 'field-label' }, 'Preview'), previewBox))),
+      h('div', { class: 'stack', style: '--gap: 8px' }, h('div', { class: 'field-label' }, 'Preview'), previewBox)), richCard),
     step(3, 'Send to', destBox, h('div', { class: 'admin-pair' }, imp.el, limit), h('div', { class: 'admin-pair' }, quietBox, collectBox)),
     route ? h('div', { class: 'rl-step' }, ro ? null : h('div', h('button', { type: 'button', class: 'btn btn-danger', onclick: remove }, 'Remove route')),
       h('div', { class: 'label' }, `Last 7 days: ${fmt(route.week.sent)} sent${route.week.failed ? `, ${fmt(route.week.failed)} failed` : ''}${route.week.waiting ? `, ${fmt(route.week.waiting)} waiting` : ''}.`)) : null);

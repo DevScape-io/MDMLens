@@ -3747,9 +3747,14 @@ function relayRoutesView() {
     destinations: st.listDestinations().map(d => ({ id: d.id, name: d.name, type: d.type, enabled: d.enabled })),
     fields: relayFieldsView(),
     ops: relayRouter().OPS, eventTypes: [...require('./lib/relay/jamf').EVENT_TYPES, 'MDMLensAlert'], labels: tpl.LABELS,
-    templateFields: tpl.FIELDS, defaults: tpl.DEFAULT, timeZone: notifySettings().timeZone,
+    templateFields: tpl.FIELDS, defaults: tpl.DEFAULT, timeZone: notifySettings().timeZone, rich: relayRichView(),
     unrouted24h: st.eventCounts().byStatus.unrouted || 0,
   };
+}
+// The Slack and Teams part of the route editor: the fields a layout can show, and the starting code.
+function relayRichView() {
+  const rich = require('./lib/relay/rich');
+  return { facts: Object.entries(rich.FACTS).map(([key, f]) => ({ key, label: f.label })), layout: rich.DEFAULT_LAYOUT, starters: rich.STARTER, maxFacts: rich.SLACK.fields };
 }
 // Condition fields for the editor; the alert field lists today's alerts by name.
 function relayFieldsView() {
@@ -3781,7 +3786,7 @@ app.get('/api/admin/relay/routes', requireCan('readSettings'), (req, res) => {
 function relayRoutesViewEmpty() {
   const tpl = require('./lib/relay/template');
   return { routes: [], destinations: [], fields: {}, ops: relayRouter().OPS, eventTypes: [...require('./lib/relay/jamf').EVENT_TYPES, 'MDMLensAlert'], labels: tpl.LABELS,
-    templateFields: tpl.FIELDS, defaults: tpl.DEFAULT, unrouted24h: 0 };
+    templateFields: tpl.FIELDS, defaults: tpl.DEFAULT, rich: relayRichView(), unrouted24h: 0 };
 }
 app.post('/api/admin/relay/routes', requireCan('configure'), relayNeedsOn, (req, res) => {
   const r = relayRouteInput(req, res);
@@ -3836,8 +3841,12 @@ app.post('/api/admin/relay/routes/preview', requireCan('configure'), relayNeedsO
   e ||= hits[0] || null;
   if (!e) return res.json({ matches7d: hits.length, scanned: recent.length, event: null, message: null });
   const msg = await relayRouter().message(spec, e, relayMessageSettings());
+  // What Slack and Teams would get (Slack with @here, as a destination that mentions).
+  const rich = require('./lib/relay/rich');
+  const formats = { slack: rich.build('slack', msg, { mention: msg.importance === 'high' }), teams: rich.build('teams', msg) };
+  const { vars, code, tz, ...shown } = msg;
   res.json({ matches7d: hits.length, scanned: recent.length, sample: hits.slice(0, 5).map(x => ({ publicId: x.publicId, type: x.type, subject: x.subject, receivedAt: x.receivedAt })),
-    event: { publicId: e.publicId, type: e.type, subject: e.subject, receivedAt: e.receivedAt, matches: relayRouter().matches(spec, e) }, message: msg });
+    event: { publicId: e.publicId, type: e.type, subject: e.subject, receivedAt: e.receivedAt, matches: relayRouter().matches(spec, e) }, message: shown, formats });
 });
 
 // Send a test: the route's message for its latest matching event (or a made-up one) to each of its destinations, now.
