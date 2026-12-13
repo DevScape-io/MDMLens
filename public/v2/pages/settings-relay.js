@@ -671,7 +671,7 @@ function routeEditor(S, v, dv, route) {
       h('div', { class: 'field-help' }, `Shown as label and value pairs; empty ones are left out. At most ${rv.maxFacts}.`));
     setChildren(richBody, mode === 'builder'
       ? [fieldsPart, h('div', { class: 'stack', style: '--gap: 2px' }, btnCheck.el, footCheck.el),
-        h('div', { class: 'field-help' }, 'The title in bold, then the message and the fields, close together. Email, ntfy, Pushover and Discord get the title and message as they are.')]
+        h('div', { class: 'field-help' }, 'The title in bold, then the message and one line per field. Email, ntfy, Pushover and Discord get the title and message as they are.')]
       : [h('div', { class: 'field-help' }, 'The JSON Slack or Teams receives, with Liquid. Leave one empty to use the builder for it. Besides the fields under Insert a field: ',
         ['title', 'text', 'facts', 'footer', 'links', 'importance', 'mention'].map((x, i) => [i ? ', ' : '', h('span', { class: 'mono' }, x)]),
         '; for a collected message ', h('span', { class: 'mono' }, 'collected'), ', ', h('span', { class: 'mono' }, 'count'), ' and ', h('span', { class: 'mono' }, 'events'),

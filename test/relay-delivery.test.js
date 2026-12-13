@@ -373,8 +373,8 @@ describe('Slack and Teams: the layout builder and route code', () => {
     const p = dests.FORMAT.slack(m, { settings: {} });
     assert.match(p.text, /^<!here> \*Policy failed: Lab Mac\*/);              // the notification text is as before
     assert.deepEqual(p.blocks.map(b => b.type), ['section', 'actions', 'context']);      // title, text and fields in one section: tight spacing
-    assert.equal(p.blocks[0].text.text, '<!here> *Policy failed: Lab Mac*\nPolicy ID 12. Not meeting the compliance baseline.');   // no site/model line: those are fields
-    assert.deepEqual(p.blocks[0].fields.map(f => f.text), ['*Site*\nNorth', '*Model*\nMacBook Air']);     // empty OS and user left out
+    assert.equal(p.blocks[0].text.text, '<!here> *Policy failed: Lab Mac*\nPolicy ID 12. Not meeting the compliance baseline.\n*Site:* North\n*Model:* MacBook Air');   // empty OS and user left out
+    assert.equal(p.blocks[0].fields, undefined);                                                       // no two-column fields: Slack spaces them apart
     assert.equal(p.blocks[1].elements[0].url, 'https://mdmlens.example.org/#/computers/11');
     assert.equal(p.blocks[1].elements[0].style, 'primary');
     assert.equal(p.blocks[2].elements[0].text, 'Dec 12, 9:00 AM · ' + m.data.id);                        // in the route's time zone
@@ -388,7 +388,7 @@ describe('Slack and Teams: the layout builder and route code', () => {
     assert.match(q.blocks[0].text.text, /^\*x{200,250}…?\*\n/);
     assert.deepEqual(q.blocks.map(b => b.type), ['section', 'section']);           // links as a line, no footer
     assert.match(q.blocks[1].text.text, /^<https:\/\/mdmlens\.example\.org\/#\/computers\/11\|Open in MDMLens>/);
-    assert.deepEqual(q.blocks[0].fields.map(f => f.text), ['*Serial number*\nC02', '*Result*\nFailed']);
+    assert.match(q.blocks[0].text.text, /\n\*Serial number:\* C02\n\*Result:\* Failed$/);
     assert.ok(!dests.FORMAT.teams(long).attachments[0].content.actions);
     assert.throws(() => router.cleanSpec({ events: ['ComputerAdded'], layout: { facts: Object.keys(rich.FACTS) } }), /at most 10 fields/);
   });
