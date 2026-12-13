@@ -30,6 +30,18 @@ const CSS = `
 .mdm .rl-step-h { display: flex; align-items: center; gap: 10px; }
 .mdm .rl-num { width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); display: inline-grid; place-items: center; font-size: 13px; font-weight: 600; flex: none; }
 .mdm .rl-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 24px 14px; }
+.mdm .rl-filters.admin-filters { padding: 0 24px 14px; align-items: center; }
+.mdm .rl-filters > .rl-f-q { flex: 1 1 220px; min-width: 0; }
+.mdm .rl-filters > .rl-f-sel { flex: 1 1 150px; max-width: 220px; min-width: 0; }
+.mdm .rl-filters > .rl-f-sel .field { width: 100%; }
+.mdm .rl-ev { container-type: inline-size; }
+.mdm .rl-ev-list { display: none; }
+@container (max-width: 699.98px) {
+  .mdm .rl-ev-table { display: none; }
+  .mdm .rl-ev-list { display: block; }
+  .mdm .rl-filters > .rl-f-q { flex-basis: 100%; }
+  .mdm .rl-filters > .rl-f-sel { max-width: none; }
+}
 .mdm .rl-types { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .mdm .rl-type { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; min-height: 60px; text-align: left; height: auto; }
 .mdm .rl-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; align-items: baseline; }
@@ -43,7 +55,13 @@ const CSS = `
 @media (max-width: 599.98px) {
   .mdm .rl-cond { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .mdm .rl-cond > :nth-child(3) { grid-column: 1 / 2; }
-  .mdm .rl-tabs { padding: 0 16px 12px; }
+  .mdm .rl-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 2px 16px 12px; }
+  .mdm .rl-tabs .pill { flex: none; }
+  .mdm .rl-tabs::after { content: ''; flex: 0 0 1px; }
+  .mdm .rl-filters.admin-filters { padding: 0 16px 12px; }
+  .mdm .rl-filters > .rl-f-sel { max-width: none; }
+  .mdm .rl-head-btns { width: 100%; }
+  .mdm .rl-head-btns > .btn { flex: 1 1 0; }
 }`;
 function useCss() {
   if (document.getElementById('relay-pages-css')) return;
@@ -196,7 +214,7 @@ export function eventsCard(S) {
   const ui = (S.ctx.keep.relayEvents ||= { tab: '', range: '7d', q: '', type: '', page: 0, live: true });
   if (S.ctx.query.status && TABS.some(t => t[0] === S.ctx.query.status)) { ui.tab = S.ctx.query.status; ui.range = '24h'; ui.page = 0; }
   const phone = S.phone, per = 25;
-  const box = h('section', { class: 'card', 'aria-labelledby': 'rl-ev-h' });
+  const box = h('section', { class: 'card rl-ev', 'aria-labelledby': 'rl-ev-h' });
   const body = h('div');
   const tabsBox = h('div', { class: 'rl-tabs', role: 'group', 'aria-label': 'Show' });
   let data = null, timer = null, openId = null;
@@ -206,7 +224,7 @@ export function eventsCard(S) {
   const range = h('select', { class: ['field', phone && 'btn-touch admin-touch'], 'aria-label': 'Time', onchange: () => { ui.range = range.value; ui.page = 0; load(); } },
     RANGES.map(([k, t]) => h('option', { value: k, selected: ui.range === k }, t)));
   const typeSel = h('select', { class: ['field', phone && 'btn-touch admin-touch'], 'aria-label': 'Event type', onchange: () => { ui.type = typeSel.value; ui.page = 0; load(); } });
-  const liveBtn = h('button', { type: 'button', class: 'btn', 'aria-pressed': String(ui.live), onclick: () => { ui.live = !ui.live; liveBtn.setAttribute('aria-pressed', String(ui.live)); liveBtn.textContent = ui.live ? 'Pause' : 'Resume'; } }, ui.live ? 'Pause' : 'Resume');
+  const liveBtn = h('button', { type: 'button', class: ['btn', phone && 'btn-touch'], 'aria-pressed': String(ui.live), onclick: () => { ui.live = !ui.live; liveBtn.setAttribute('aria-pressed', String(ui.live)); liveBtn.textContent = ui.live ? 'Pause' : 'Resume'; } }, ui.live ? 'Pause' : 'Resume');
   const query = () => {
     const qs = new URLSearchParams({ since: String(Date.now() - RANGES.find(r => r[0] === ui.range)[2]) });
     if (ui.tab) qs.set('status', ui.tab);
@@ -214,7 +232,7 @@ export function eventsCard(S) {
     if (ui.type) qs.set('type', ui.type);
     return qs;
   };
-  const csvBtn = h('button', { type: 'button', class: 'btn', onclick: ev => busy(ev.currentTarget, 'Exporting…', async () => {
+  const csvBtn = h('button', { type: 'button', class: ['btn', phone && 'btn-touch'], onclick: ev => busy(ev.currentTarget, 'Exporting…', async () => {
     try {
       const qs = query(); qs.set('format', 'csv');
       const res = await api.get(`/api/admin/relay/events?${qs}`, { raw: true });
@@ -260,19 +278,23 @@ export function eventsCard(S) {
       return [...byRoute].map(([r, ds]) => h('div', h('span', { style: 'color: var(--text)' }, `${r}: `), ds.flatMap((x, i) => (i ? [', ', x] : [x]))));
     };
     const site = e => e.normalized?.known?.site || (e.normalized?.known?.inMDMLens === false ? 'Not in MDMLens' : '');
+    // One button per event: the phone's list, and the card's when it is too narrow for the table.
+    const cards = () => rows.map(e => h('button', { type: 'button', class: 'admin-row', dataset: { event: e.publicId }, onclick: () => openEvent(e.publicId) },
+      h('div', { class: 'row-main' }, h('div', { style: 'font-weight: 500' }, `${label(e.type, e.outcome)}${e.subject ? ` · ${e.subject}` : ''}`),
+        h('div', { class: 'label' }, `${whenText(e.receivedAt)}${site(e) ? ` · ${site(e)}` : ''}`)), statusChip(e.status)));
     const list = !rows.length ? h('div', { class: 'sub', style: `padding: ${pad(phone)}` }, ui.q || ui.tab || ui.type ? 'No event matches.' : 'No events in this time.')
-      : phone ? rows.map(e => h('button', { type: 'button', class: 'admin-row', dataset: { event: e.publicId }, onclick: () => openEvent(e.publicId) },
-        h('div', { class: 'row-main' }, h('div', { style: 'font-weight: 500' }, `${label(e.type, e.outcome)}${e.subject ? ` · ${e.subject}` : ''}`),
-          h('div', { class: 'label' }, `${whenText(e.receivedAt)}${site(e) ? ` · ${site(e)}` : ''}`)), statusChip(e.status)))
-      : h('div', { class: 'scroll-x' }, h('table', { class: ['tbl', S.tablet && 'tight'], id: 'relay-events' },
-        h('thead', h('tr', ['Time', 'Event', 'Device or subject', 'Site', 'Sent to', 'Status'].map((t, i) => h('th', { scope: 'col', class: i === 0 ? 'admin-first' : i === 5 ? 'admin-last' : null }, t)))),
+      : phone ? cards()
+      : [h('div', { class: 'rl-ev-list' }, cards()),
+      h('div', { class: 'scroll-x rl-ev-table' }, h('table', { class: ['tbl', S.tablet && 'tight'], id: 'relay-events' },
+        h('thead', h('tr', ['Time', 'Event', 'Device or subject', 'Sent to', 'Status'].map((t, i) => h('th', { scope: 'col', class: i === 0 ? 'admin-first' : i === 4 ? 'admin-last' : null }, t)))),
         h('tbody', rows.map(e => h('tr', { class: 'rl-click', dataset: { event: e.publicId }, tabindex: '0', onclick: () => openEvent(e.publicId), onkeydown: k => { if (k.key === 'Enter') openEvent(e.publicId); } },
           h('td', { class: 'admin-first', style: 'white-space: nowrap' }, whenText(e.receivedAt)),
           h('td', { style: 'min-width: 140px', title: e.type }, label(e.type, e.outcome)),
-          h('td', { class: 'admin-wrap' }, e.subject || '—', e.serial && e.serial !== e.subject ? h('div', { class: 'label mono' }, e.serial) : null),
-          h('td', { style: 'white-space: nowrap' }, site(e) || '—'),
-          h('td', { class: 'label', style: 'min-width: 180px' }, sentTo(e)),
-          h('td', { class: 'admin-last' }, statusChip(e.status)))))));
+          h('td', { class: 'admin-wrap', style: 'min-width: 120px' }, e.subject || '—',
+            e.serial && e.serial !== e.subject ? h('div', { class: 'label mono' }, e.serial) : null,
+            site(e) ? h('div', { class: 'label' }, site(e)) : null),
+          h('td', { class: 'label', style: 'min-width: 160px' }, sentTo(e)),
+          h('td', { class: 'admin-last' }, statusChip(e.status)))))))];
     setChildren(body, list, h('div', { style: phone ? 'padding: 0 16px 16px' : 'padding: 0 24px 16px' },
       pagerBar({ page: ui.page, per, total: data.total, noun: ['event', 'events'], touch: phone, move: by => { ui.page += by; load(); } })));
   }
@@ -335,8 +357,8 @@ export function eventsCard(S) {
 
   setChildren(box,
     head('rl-ev-h', 'Event log', 'Every event received in the last 30 days (3 for check-ins and inventory) and what happened to it. New events appear at the top.',
-      h('span', { class: 'admin-inline' }, csvBtn, liveBtn)),
-    h('div', { class: 'admin-filters' }, h('div', { class: 'admin-wide', style: 'flex: 1 1 240px' }, search), h('div', range), h('div', typeSel)),
+      h('span', { class: 'admin-inline rl-head-btns' }, csvBtn, liveBtn)),
+    h('div', { class: 'admin-filters rl-filters' }, h('div', { class: 'admin-wide rl-f-q' }, search), h('div', { class: 'rl-f-sel' }, range), h('div', { class: 'rl-f-sel' }, typeSel)),
     tabsBox, body);
   // New events while the page is open: every 15 s on the first page, unless paused or a detail is open.
   timer = setInterval(() => {
