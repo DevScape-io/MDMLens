@@ -46,7 +46,7 @@ All notable changes to MDMLens are listed here. Versions follow
 - **Pushover** and **PagerDuty** (Events API v2) destinations; HTTP destinations
   can have their own JSON body (Liquid). **Export CSV** on the Event log.
 - **Slack and Teams layouts per route.** A builder makes a Block Kit message for
-  Slack and an Adaptive Card for Teams: the title as a heading, the message, the
+  Slack and an Adaptive Card for Teams: the title in bold, the message, the
   fields you pick (site, model, OS, user, serial, result, policy and more) as
   label–value pairs, the links as buttons (or a line of links) and a footer with
   the time and event ID. Or write the JSON yourself, per platform, in Liquid

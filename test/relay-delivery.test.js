@@ -372,13 +372,12 @@ describe('Slack and Teams: the layout builder and route code', () => {
     const m = await send({});
     const p = dests.FORMAT.slack(m, { settings: {} });
     assert.match(p.text, /^<!here> \*Policy failed: Lab Mac\*/);              // the notification text is as before
-    assert.deepEqual(p.blocks.map(b => b.type), ['header', 'section', 'section', 'actions', 'context']);
-    assert.equal(p.blocks[0].text.text, 'Policy failed: Lab Mac');
-    assert.equal(p.blocks[1].text.text, '<!here> Policy ID 12. Not meeting the compliance baseline.');   // no site/model line: those are fields
-    assert.deepEqual(p.blocks[2].fields.map(f => f.text), ['*Site*\nNorth', '*Model*\nMacBook Air']);     // empty OS and user left out
-    assert.equal(p.blocks[3].elements[0].url, 'https://mdmlens.example.org/#/computers/11');
-    assert.equal(p.blocks[3].elements[0].style, 'primary');
-    assert.equal(p.blocks[4].elements[0].text, 'Dec 12, 9:00 AM · ' + m.data.id);                        // in the route's time zone
+    assert.deepEqual(p.blocks.map(b => b.type), ['section', 'actions', 'context']);      // title, text and fields in one section: tight spacing
+    assert.equal(p.blocks[0].text.text, '<!here> *Policy failed: Lab Mac*\nPolicy ID 12. Not meeting the compliance baseline.');   // no site/model line: those are fields
+    assert.deepEqual(p.blocks[0].fields.map(f => f.text), ['*Site*\nNorth', '*Model*\nMacBook Air']);     // empty OS and user left out
+    assert.equal(p.blocks[1].elements[0].url, 'https://mdmlens.example.org/#/computers/11');
+    assert.equal(p.blocks[1].elements[0].style, 'primary');
+    assert.equal(p.blocks[2].elements[0].text, 'Dec 12, 9:00 AM · ' + m.data.id);                        // in the route's time zone
     assert.equal(rich.checkSlack(p), null);
     const card = dests.FORMAT.teams(m).attachments[0].content;
     assert.equal(card.body[0].items.find(x => x.type === 'FactSet').facts[0].title, 'Site');
@@ -386,10 +385,10 @@ describe('Slack and Teams: the layout builder and route code', () => {
 
     const long = await send({ title: 'x'.repeat(300), layout: { facts: ['device.serial', 'event.outcome'], buttons: false, footer: false } });
     const q = dests.FORMAT.slack(long, { settings: { mention: false } });
-    assert.equal(q.blocks[0].text.text.length, 150);
-    assert.deepEqual(q.blocks.map(b => b.type), ['header', 'section', 'section', 'section']);           // links as a line, no footer
-    assert.match(q.blocks[3].text.text, /^<https:\/\/mdmlens\.example\.org\/#\/computers\/11\|Open in MDMLens>/);
-    assert.deepEqual(q.blocks[2].fields.map(f => f.text), ['*Serial number*\nC02', '*Result*\nFailed']);
+    assert.match(q.blocks[0].text.text, /^\*x{200,250}…?\*\n/);
+    assert.deepEqual(q.blocks.map(b => b.type), ['section', 'section']);           // links as a line, no footer
+    assert.match(q.blocks[1].text.text, /^<https:\/\/mdmlens\.example\.org\/#\/computers\/11\|Open in MDMLens>/);
+    assert.deepEqual(q.blocks[0].fields.map(f => f.text), ['*Serial number*\nC02', '*Result*\nFailed']);
     assert.ok(!dests.FORMAT.teams(long).attachments[0].content.actions);
     assert.throws(() => router.cleanSpec({ events: ['ComputerAdded'], layout: { facts: Object.keys(rich.FACTS) } }), /at most 10 fields/);
   });
@@ -418,7 +417,7 @@ describe('Slack and Teams: the layout builder and route code', () => {
     m.vars.title = '';                                         // e.g. an empty value the sample did not have
     const r = rich.build('slack', m, { mention: false });
     assert.match(r.problem, /section.*1 to 3,000/);
-    assert.equal(r.payload.blocks[0].type, 'header');
+    assert.match(r.payload.blocks[0].text.text, /^\*Policy failed/);
     assert.match(r.payload.blocks.find(b => b.type === 'context').elements[0].text, /Slack code could not be used/);
   });
 
@@ -432,7 +431,7 @@ describe('Slack and Teams: the layout builder and route code', () => {
     assert.equal(dests.FORMAT.slack(c, { settings: {} }).blocks[0].text.text, '2: A B ');
     const plain = workerLib.combine(msgs.map(({ code, vars, ...x }) => x));
     const p = dests.FORMAT.slack(plain, { settings: {} });
-    assert.equal(p.blocks[0].text.text, 'Failed: 2 events');
+    assert.match(p.blocks[0].text.text, /^\*Failed: 2 events\*\n• Policy failed: A/);
     assert.equal(p.blocks.at(-1).elements[0].text, '2 events collected');
   });
 });

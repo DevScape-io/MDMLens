@@ -906,7 +906,7 @@ It is tried on a sample message when saved, and refused if it isn't valid JSON.
    Times: `{{ event.time | date: "%b %-d, %-I:%M %p" }}`.
 
    **Slack and Teams** get a richer layout, made one of two ways:
-   - **Builder** (the default): the title as a heading, the message (without
+   - **Builder** (the default): the title in bold, the message (without
      the site/model and time lines when it is the standard one), the **fields**
      you pick as label–value pairs (at most 10; empty ones are left out), the
      links as **buttons** (or a line of links) and a **footer** with the time and
