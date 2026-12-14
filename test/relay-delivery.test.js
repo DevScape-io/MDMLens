@@ -381,6 +381,7 @@ describe('Slack and Teams: the layout builder and route code', () => {
     assert.equal(rich.checkSlack(p), null);
     const card = dests.FORMAT.teams(m).attachments[0].content;
     assert.equal(card.body[0].items.find(x => x.type === 'FactSet').facts[0].title, 'Site');
+    assert.equal(card.body[0].items.find(x => x.type === 'FactSet').spacing, 'Small');
     assert.equal(card.actions.length, 2);
 
     const long = await send({ title: 'x'.repeat(300), layout: { facts: ['device.serial', 'event.outcome'], buttons: false, footer: false } });
