@@ -54,6 +54,12 @@ All notable changes to MDMLens are listed here. Versions follow
   and `events` for collected messages); it is checked on a sample event when
   saved, and if it fails when sending the builder's layout goes instead. The
   route editor previews both, with the JSON sent.
+- **Message formatting, written once**: bold, italic and links in a route's
+  message (B, I and Link buttons, ⌘B/⌘I/⌘K) go to each app in its own form:
+  Slack mrkdwn, Markdown for Teams and Discord, HTML for email and Pushover,
+  plain words for ntfy, PagerDuty and HTTP. Slack's `*bold*` still works, and now
+  shows in Teams too. Values from the event are never read as formatting. Route
+  code gets `text_slack` and `text_teams`.
 - **Settings › Webhooks and alerts**: Jamf webhooks (on/off, keys, Jamf Cloud's
   addresses), Event log (filters, each event with what Jamf Pro sent and every
   message, Send again), Routes and Destinations (Send test). Home lists Jamf

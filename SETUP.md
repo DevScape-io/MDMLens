@@ -905,6 +905,15 @@ It is tried on a sample message when saved, and refused if it isn't valid JSON.
    field); everything Jamf Pro sent is under `jamf`, e.g. `{{ jamf.event.policyId }}`.
    Times: `{{ event.time | date: "%b %-d, %-I:%M %p" }}`.
 
+   **Formatting** in the body: `**bold**` (or Slack's `*bold*`), `_italic_` and
+   `[words](https://…)` (or Slack's `<https://…|words>`); the **B**, **I** and
+   **Link** buttons (⌘B, ⌘I, ⌘K) write them for you. It is written once and each
+   app gets its own form: Slack mrkdwn, Markdown for Teams and Discord, HTML for
+   email and Pushover, and the words alone for ntfy, PagerDuty and HTTP. Values
+   filled in from the event are never read as formatting (a serial such as
+   `C02_X_Y` stays as it is); write `\*` or `\_` for a literal star or
+   underscore. The title is plain text.
+
    **Slack and Teams** get a richer layout, made one of two ways:
    - **Builder** (the default): the title in bold, the message (without
      the site/model and time lines when it is the standard one), the **fields**
@@ -914,7 +923,9 @@ It is tried on a sample message when saved, and refused if it isn't valid JSON.
    - **Code**: the JSON itself, in Liquid: a Slack `blocks` list (or
      `{ "blocks": …, "text": … }`) and a Teams Adaptive Card. Leave one empty to
      use the builder for it; **Start from the builder** fills in the builder's
-     layout as code. Besides the fields above: `title`, `text` (the message),
+     layout as code. Besides the fields above: `title`, `text` (the message,
+     without formatting), `text_slack` and `text_teams` (the message formatted
+     for each),
      `facts` (the fields picked, each `label` and `value`), `footer`, `links`
      (`title`, `url`), `importance` and `mention` (Slack's @here applies). A
      collected message has `collected` (true), `count` and `events` (each with

@@ -23,6 +23,10 @@ const CSS = `
 .mdm .rl-msg { border: var(--bw) solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .mdm .rl-msg-title { font-weight: 600; overflow-wrap: anywhere; }
 .mdm .rl-msg-body { white-space: pre-wrap; color: var(--text-2); overflow-wrap: anywhere; }
+.mdm .rl-fmt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px; border: var(--bw) solid var(--border); border-bottom: 0; border-radius: 8px 8px 0 0; background: var(--surface-2, transparent); }
+.mdm .rl-fmt + .field { border-top-left-radius: 0; border-top-right-radius: 0; }
+.mdm .rl-fmt .btn { min-width: 32px; height: 32px; padding: 0 8px; }
+.mdm .rl-fmt-sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
 .mdm .rl-cond { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 8px; align-items: center; }
 .mdm .rl-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .mdm .rl-step { display: flex; flex-direction: column; gap: 14px; padding-top: 18px; border-top: var(--bw) solid var(--border); }
@@ -491,6 +495,18 @@ function slackView(p) {
     Array.isArray(p?.blocks) ? p.blocks.map(slackBlock) : h('div', { class: 'rl-sl-text' }, mrkdwn(String(p?.text ?? ''))));
 }
 // Teams text: **bold**, _italic_ and [words](url).
+// A formatted message (public/shared/markup.js), as email shows it.
+function marked(text) {
+  const walk = nodes => nodes.map(n => {
+    if (typeof n === 'string') return n;
+    if (n.b) return h('b', walk(n.b));
+    if (n.i) return h('i', walk(n.i));
+    const u = safeUrl(n.a);
+    return u ? h('a', { class: 'link', href: u, target: '_blank', rel: 'noopener noreferrer' }, walk(n.c)) : walk(n.c);
+  });
+  const M = window.MDMLensMarkup;
+  return M ? walk(M.parse(text)) : text;
+}
 function mdLite(text) {
   const out = [], re = /\*\*([^*\n]+)\*\*|_([^_\n]+)_|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
   let last = 0, m;
@@ -616,9 +632,55 @@ function routeEditor(S, v, dv, route) {
 
   // ── 2 Message ──
   const titleF = field({ label: 'Title', value: spec.title, placeholder: v.defaults.title, mono: true, disabled: ro, touch, maxlength: 4000 });
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl+';
   const bodyF = field({ label: 'Message', tag: 'textarea', mono: true, disabled: ro, rows: 6, placeholder: v.defaults.body, maxlength: 4000,
-    help: h('span', 'Liquid: ', h('span', { class: 'mono' }, '{{ device.name }}'), ', ', h('span', { class: 'mono' }, '{% if device.site %}…{% endif %}'), '. Leave both empty for the standard message.') });
+    help: h('span', 'Select words, then ', h('b', 'B'), ` (${mod}B), `, h('i', 'I'), ` (${mod}I) or Link (${mod}K). Each app gets it in its own format. Liquid works too: `,
+      h('span', { class: 'mono' }, '{{ device.name }}'), ', ', h('span', { class: 'mono' }, '{% if device.site %}…{% endif %}'), '. Leave both empty for the standard message.') });
   bodyF.input.value = spec.body || '';
+  // ── Formatting: written as **bold**, _italic_ and [words](url) (public/shared/markup.js) ──
+  const bodyChanged = () => { spec.body = bodyF.input.value; later(); };
+  const put = (el, s, e, text) => {           // through the editor, so Undo works; setRangeText where it can't
+    el.focus(); el.setSelectionRange(s, e);
+    if (!document.execCommand || !document.execCommand('insertText', false, text)) el.setRangeText(text, s, e, 'end');
+  };
+  function markWords(mark) {
+    const el = bodyF.input, v = el.value, n = mark.length;
+    let s = el.selectionStart, e = el.selectionEnd;
+    if (v.slice(s - n, s) === mark && v.slice(e, e + n) === mark && e > s) { put(el, s - n, e + n, v.slice(s, e)); el.setSelectionRange(s - n, e - n); return bodyChanged(); }
+    const sel = v.slice(s, e);
+    if (!sel) { put(el, s, e, mark + mark); el.setSelectionRange(s + n, s + n); return bodyChanged(); }
+    // Each line on its own (formatting stops at a line's end), spaces kept outside the marks.
+    const out = sel.split('\n').map(line => {
+      const m = /^(\s*)(.*?)(\s*)$/.exec(line);
+      if (!m[2]) return line;
+      return m[2].startsWith(mark) && m[2].endsWith(mark) && m[2].length >= 2 * n ? m[1] + m[2].slice(n, -n) + m[3] : m[1] + mark + m[2] + mark + m[3];
+    }).join('\n');
+    put(el, s, e, out); el.setSelectionRange(s, s + out.length);
+    bodyChanged();
+  }
+  function link() {
+    const el = bodyF.input, s = el.selectionStart, e = el.selectionEnd, sel = el.value.slice(s, e).trim();
+    const isUrl = /^(https?:\/\/|mailto:)\S+$/i.test(sel);
+    const words = isUrl || !sel ? 'link words' : sel, url = isUrl ? sel : 'https://';
+    put(el, s, e, `[${words}](${url})`);
+    if (isUrl || !sel) el.setSelectionRange(s + 1, s + 1 + words.length);
+    else el.setSelectionRange(s + words.length + 3, s + words.length + 3 + url.length);
+    bodyChanged();
+  }
+  const fmtBtn = (content, lbl, run, extra = {}) => h('button', { type: 'button', class: 'btn', 'aria-label': lbl, title: lbl, onmousedown: e => e.preventDefault(), onclick: run, ...extra }, content);
+  if (!ro) {
+    bodyF.el.insertBefore(h('div', { class: 'rl-fmt', role: 'toolbar', 'aria-label': 'Formatting', 'aria-controls': bodyF.input.id },
+      fmtBtn(h('b', 'B'), `Bold (${mod}B)`, () => markWords('**')),
+      fmtBtn(h('i', { style: 'font-family: Georgia, serif' }, 'I'), `Italic (${mod}I)`, () => markWords('_')),
+      fmtBtn('Link', `Link (${mod}K)`, link),
+      h('span', { class: 'rl-fmt-sep', 'aria-hidden': 'true' }),
+      fmtBtn('+ Field', 'Insert a field', () => { inserts.open = true; inserts.scrollIntoView({ block: 'nearest' }); })), bodyF.input);
+    bodyF.input.addEventListener('keydown', e => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'b') { e.preventDefault(); markWords('**'); } else if (k === 'i') { e.preventDefault(); markWords('_'); } else if (k === 'k') { e.preventDefault(); link(); }
+    });
+  }
   for (const f of [titleF, bodyF]) {
     f.input.addEventListener('focus', () => { lastFocus = f.input; });
     f.input.addEventListener('input', () => { spec.title = titleF.input.value; spec.body = bodyF.input.value; clearTimeout(f.t); f.t = setTimeout(preview, 500); });
@@ -671,7 +733,7 @@ function routeEditor(S, v, dv, route) {
       h('div', { class: 'field-help' }, `Shown as label and value pairs; empty ones are left out. At most ${rv.maxFacts}.`));
     setChildren(richBody, mode === 'builder'
       ? [fieldsPart, h('div', { class: 'stack', style: '--gap: 2px' }, btnCheck.el, footCheck.el),
-        h('div', { class: 'field-help' }, 'The title in bold, then the message and one line per field. Email, ntfy, Pushover and Discord get the title and message as they are.')]
+        h('div', { class: 'field-help' }, 'The title in bold, then the message and one line per field. Email, ntfy, Pushover and Discord get the title and message, with bold, italic and links where they can show them.')]
       : [h('div', { class: 'field-help' }, 'The JSON Slack or Teams receives, with Liquid. Leave one empty to use the builder for it. Besides the fields under Insert a field: ',
         ['title', 'text', 'facts', 'footer', 'links', 'importance', 'mention'].map((x, i) => [i ? ', ' : '', h('span', { class: 'mono' }, x)]),
         '; for a collected message ', h('span', { class: 'mono' }, 'collected'), ', ', h('span', { class: 'mono' }, 'count'), ' and ', h('span', { class: 'mono' }, 'events'),
@@ -738,8 +800,9 @@ function routeEditor(S, v, dv, route) {
     if (pvTab === 'plain') {
       view = h('div', { class: 'rl-msg' },
         h('div', { class: 'rl-msg-title' }, r.message.importance === 'high' ? '❗ ' : '', r.message.title),
-        r.message.body ? h('div', { class: 'rl-msg-body' }, r.message.body) : null,
-        r.message.links.length ? h('div', { class: 'rl-chips' }, r.message.links.map(l => h('span', { class: 'link' }, l.title))) : null);
+        r.message.body ? h('div', { class: 'rl-msg-body' }, marked(r.message.body)) : null,
+        r.message.links.length ? h('div', { class: 'rl-chips' }, r.message.links.map(l => h('span', { class: 'link' }, l.title))) : null,
+        h('div', { class: 'field-help' }, 'Email and Pushover show it like this. ntfy, PagerDuty and HTTP get the same words without bold, italic or links.'));
     } else {
       const f = r.formats?.[pvTab] || {};
       const json = JSON.stringify(f.payload ?? null, null, 2);

@@ -436,3 +436,57 @@ describe('Slack and Teams: the layout builder and route code', () => {
     assert.equal(p.blocks.at(-1).elements[0].text, '2 events collected');
   });
 });
+
+describe('Message formatting: written once, sent the way each app wants it', () => {
+  const markup = require('../public/shared/markup.js');
+  const rich = require('../lib/relay/rich');
+  const send = async (spec, over) => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    return router.message(router.cleanSpec({ events: ['ComputerPolicyFinished'], ...spec }), event(st, over), settings());
+  };
+
+  test('the markup: bold (one or two stars), italic, links, escapes; snake_case and lone stars left alone', () => {
+    assert.deepEqual(markup.parse('**a** *b* _c_'), [{ b: ['a'] }, ' ', { b: ['b'] }, ' ', { i: ['c'] }]);
+    assert.deepEqual(markup.parse('[Docs](https://x.org/a_b) <https://s.io|Slack>'), [{ a: 'https://x.org/a_b', c: ['Docs'] }, ' ', { a: 'https://s.io', c: ['Slack'] }]);
+    assert.deepEqual(markup.parse('snake_case_name 3 * 4 * 5 a*b*c \\*x\\*'), ['snake_case_name 3 * 4 * 5 a*b*c *x*']);
+    assert.deepEqual(markup.parse('[x](javascript:alert(1))'), ['[x](javascript:alert(1))']);       // only web and mail links
+    assert.equal(markup.toPlain(markup.escape('C02_X_Y *z*')), 'C02_X_Y *z*');
+    assert.equal(markup.toHtml('<b> & **x**'), '&lt;b&gt; &amp; <b>x</b>');
+  });
+
+  test('one message, each format: Slack *, Teams **, Discord **, email and Pushover HTML, the rest plain', async () => {
+    const m = await send({ body: '*Serial:* {{ device.serial }}\n_Removed_ by [Jamf Pro](https://x.jamfcloud.com)' }, { serial: 'C02_X*Y' });
+    assert.equal(m.body, '*Serial:* C02\\_X\\*Y\n_Removed_ by [Jamf Pro](https://x.jamfcloud.com)');   // the value is escaped
+    const slack = rich.build('slack', m).payload;
+    assert.match(slack.blocks[0].text.text, /\n\*Serial:\* C02_X\*Y\n_Removed_ by <https:\/\/x\.jamfcloud\.com\|Jamf Pro>/);
+    const teams = rich.build('teams', m).payload.attachments[0].content.body.map(b => b.text);
+    assert.ok(teams.includes('**Serial:** C02_X*Y'));                                                 // the bold that was missing in Teams
+    assert.ok(teams.includes('_Removed_ by [Jamf Pro](https://x.jamfcloud.com)'));
+    assert.match(dests.FORMAT.discord(m).content, /\*\*Serial:\*\* C02\\_X\\\*Y/);
+    const po = dests.FORMAT.pushover(m, { settings: {} }, { token: 't', user: 'u' });
+    assert.equal(po.html, 1);
+    assert.match(po.message, /^<b>Serial:<\/b> C02_X\*Y\n<i>Removed<\/i> by <a href="https:\/\/x\.jamfcloud\.com">Jamf Pro<\/a>$/);
+    assert.equal(dests.FORMAT.ntfy(m, { settings: { topic: 't' } }).message, 'Serial: C02_X*Y\nRemoved by Jamf Pro (https://x.jamfcloud.com)');
+    assert.equal(dests.FORMAT.http(m, { settings: {} }).body, 'Serial: C02_X*Y\nRemoved by Jamf Pro (https://x.jamfcloud.com)');
+    assert.equal(dests.FORMAT.pagerduty(m, {}, { routingKey: 'k' }).payload.custom_details.message, 'Serial: C02_X*Y\nRemoved by Jamf Pro (https://x.jamfcloud.com)');
+  });
+
+  test('the standard message escapes event values too, and route code gets plain and formatted text', async () => {
+    const m = await send({}, { subject: 'lab_mac_01' });
+    assert.equal(m.title, 'Policy failed: lab_mac_01');                                               // the title is plain
+    const c = await send({ body: '**Policy** {{ policy.id }}', code: { slack: '{"text": {{ text_slack | json }}, "blocks": [{"type":"section","text":{"type":"mrkdwn","text":{{ text | json }}}}]}' } });
+    assert.equal(c.vars.text_slack, '*Policy* 12');
+    assert.equal(c.vars.text, 'Policy 12');
+    assert.equal(c.vars.text_teams, '**Policy** 12');
+    assert.equal(rich.build('slack', c).payload.text, '*Policy* 12');
+  });
+
+  test('collected events: titles are escaped in the list', async () => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    const spec = router.cleanSpec({ events: ['ComputerPolicyFinished'] });
+    const msgs = [await router.message(spec, event(st, { subject: 'a_b_c' }), settings()), await router.message(spec, event(st, { subject: 'd' }), settings())];
+    const out = workerLib.combine(msgs);
+    assert.match(out.body, /^• Policy failed: a\\_b\\_c\n/);
+    assert.match(dests.FORMAT.ntfy(out, { settings: { topic: 't' } }).message, /^• Policy failed: a_b_c\n/);
+  });
+});
