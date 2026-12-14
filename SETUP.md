@@ -915,6 +915,15 @@ It is tried on a sample message when saved, and refused if it isn't valid JSON.
    and **Use the shared message again** deletes it. An own version is dropped
    when the route stops sending to that destination. Send a test sends each
    destination its own version.
+
+   **The editor's layout.** Wider than a phone, a route opens on a page of its
+   own: no app menu or Settings menu, a bar at the top with **← Routes**, the
+   steps (When, Message, Send to), Send a test, Pause and Save. A saved route
+   opens on its message, with When and Send to folded into one-line summaries
+   above it; **Edit** opens either one. Elsewhere in Settings on a desktop the
+   app menu shrinks to icons; **›** at the foot of the icons brings back the
+   full menu, and **Icons only in Settings** puts it back. The choice is
+   remembered in the browser.
    Fields: `event.label`, `event.time`, `device.name`, `device.site`,
    `device.model`, `device.os`, `device.compliance`, `device.link`,
    `device.jamf_link`, `policy.id`, `group.name`, `patch.title` and more (Insert a

@@ -63,6 +63,10 @@ All notable changes to MDMLens are listed here. Versions follow
 - **The route preview shows each destination** the route sends to, with notes on
   what will differ there (and a "to check" mark when something won't come out as
   written), in place of the Slack / Teams / others tabs.
+- **More room in Settings.** On a desktop the app menu shrinks to icons in
+  Settings (the full one stays a click away), and a route opens on a page of
+  its own with a bar for its steps, Send a test and Save. A saved route opens
+  on its message, with When and Send to as one-line summaries.
 - **A destination's own version of a route's message** ("Change just for …"):
   its own title, message, fields and Slack or Teams layout or code; the shared
   message no longer reaches it until "Use the shared message again".

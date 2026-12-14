@@ -106,6 +106,22 @@ const CSS = `
 .mdm .rl-tm-cols { display: flex; gap: 12px; }
 .mdm .rl-tm-cols > * { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 @media (max-width: 899.98px) { .mdm .rl-split { grid-template-columns: minmax(0, 1fr); } }
+.mdm .rl-step { scroll-margin-top: 84px; }
+.mdm .rl-sums { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.mdm .rl-sums[hidden], .mdm .rl-sum[hidden], .mdm .rl-step[hidden] { display: none; }
+.mdm .rl-sum { display: flex; align-items: baseline; gap: 12px; min-width: 0; padding: 12px 16px; border: var(--bw) solid var(--border); border-radius: 12px; }
+.mdm .rl-sum > .label { flex: none; }
+.mdm .rl-sum-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* The route editor, wider than a phone, takes the whole page: no app menu, no Settings menu, its own bar. */
+.mdm .app:has(.rl-focus) > .side, .mdm .app:has(.rl-focus) > .rail, .mdm .page:has(.rl-focus) > .page-head, .mdm .set-layout:has(.rl-focus) > .set-nav { display: none; }
+.mdm .rl-bar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin: -28px -32px 0; padding: 12px 32px; background: var(--surface); border-bottom: var(--bw) solid var(--border); }
+.mdm .rl-bar-back { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding-right: 16px; border-right: var(--bw) solid var(--border); }
+.mdm .rl-bar-name { flex: 1 1 160px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.mdm .rl-bar-steps { display: flex; flex-wrap: wrap; gap: 2px; }
+.mdm .rl-bar-step { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.mdm .rl-bar-step:hover { background: var(--surface-2); }
+.mdm .rl-focus > .card { width: 100%; max-width: 1280px; margin: 0 auto; box-sizing: border-box; }
+@media (max-width: 1023.98px) { .mdm .rl-bar { margin: -24px -24px 0; padding: 10px 24px; } .mdm .rl-step { scroll-margin-top: 130px; } }
 @media (max-width: 599.98px) {
   .mdm .rl-cond { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .mdm .rl-cond > :nth-child(3) { grid-column: 1 / 2; }
@@ -589,6 +605,7 @@ function routeEditor(S, v, dv, route) {
   let mode = spec.code ? 'code' : 'builder', lastPreview = null;
   const chosen = new Set(route ? route.destinationIds : []);
   spec.versions = spec.versions && typeof spec.versions === 'object' ? spec.versions : {};
+  let unfoldAll = () => {};
   let editing = null;   // null: the shared message; else the id (a string) of the destination whose own version is open
   const name = field({ label: 'Name', value: route ? route.name : '', maxlength: 80, placeholder: 'For example: Failed policies', disabled: ro, touch });
   const err = h('div', { class: 'admin-slot' });
@@ -938,7 +955,7 @@ function routeEditor(S, v, dv, route) {
         toast(route ? 'Route saved' : 'Route made');
         if (!route) location.hash = sectionHref('routes', `route=${r.id}`);
         else setChildren(err);
-      } catch (e) { if (!quiet(e)) setChildren(err, message('error', e.message)); }
+      } catch (e) { if (!quiet(e)) { unfoldAll(); setChildren(err, message('error', e.message)); err.scrollIntoView({ block: 'center' }); } }
     });
   }
   async function toggle(button) {
@@ -964,17 +981,54 @@ function routeEditor(S, v, dv, route) {
   }
 
   drawEvents(); drawConds();
-  const step = (n, title, ...kids) => h('div', { class: 'rl-step' }, h('div', { class: 'rl-step-h' }, h('span', { class: 'rl-num' }, String(n)), h('h3', { class: 'h3' }, title)), kids);
+  // A saved route opens on its message: When and Send to fold into one-line summaries above it, each opened with Edit.
+  const steps = {}, folded = { 1: !!route, 3: !!route };
+  const sumText = n => {
+    if (n === 1) return [...routeWhen({ spec }, v), spec.events.length ? null : 'No events picked yet'].filter(Boolean).join(' · ');
+    const sp = readSpec();
+    return [chosen.size ? [...chosen].map(destWords).join(', ') : 'No destinations picked yet', sp.importance === 'high' ? 'High importance' : null,
+      sp.limit ? `At most ${sp.limit.count} per ${sp.limit.minutes} min${sp.limit.per === 'device' ? ' per device' : ''}` : null,
+      sp.collect ? `One message per ${minutesWords(sp.collect.minutes)}` : null, sp.quiet ? `Quiet ${sp.quiet.from}–${sp.quiet.to}` : null].filter(Boolean).join(' · ');
+  };
+  const sums = { 1: h('div', { class: 'rl-sum' }), 3: h('div', { class: 'rl-sum' }) };
+  const sumRow = h('div', { class: 'rl-sums' }, sums[1], sums[3]);
+  function fold(n, shut, go) {
+    folded[n] = shut;
+    setChildren(sums[n], h('span', { class: 'label' }, n === 1 ? 'When' : 'Send to'), h('span', { class: 'rl-sum-text' }, sumText(n)),
+      h('button', { type: 'button', class: 'link link-btn', 'aria-expanded': 'false', 'aria-controls': `rl-step-${n}`, onclick: () => fold(n, false, true) }, ro ? 'Show' : 'Edit'));
+    sums[n].hidden = !shut;
+    steps[n].hidden = shut;
+    sumRow.hidden = !folded[1] && !folded[3];
+    if (go) steps[n].scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  const step = (n, title, ...kids) => (steps[n] = h('div', { class: 'rl-step', id: `rl-step-${n}` },
+    h('div', { class: 'rl-step-h' }, h('span', { class: 'rl-num' }, String(n)), h('h3', { class: 'h3', style: 'flex: 1 1 auto' }, title),
+      route && n !== 2 ? h('button', { type: 'button', class: 'link link-btn', onclick: () => fold(n, true) }, 'Fold up') : null), kids));
+  const goStep = n => { if (folded[n]) fold(n, false); steps[n].scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+
+  const title = h('span', route ? route.name : 'New route');
+  name.input.addEventListener('input', () => { title.textContent = name.input.value.trim() || (route ? route.name : 'New route'); });
+  const buttons = [
+    ro || !route ? null : h('button', { type: 'button', class: 'btn', onclick: e => test(e.currentTarget) }, 'Send a test'),
+    ro || !route ? null : h('button', { type: 'button', class: 'btn', onclick: e => toggle(e.currentTarget) }, route.enabled ? 'Pause' : 'Turn on'),
+    ro ? null : h('button', { type: 'button', class: 'btn btn-primary', dataset: { act: 'save-route' }, onclick: e => save(e.currentTarget) }, route ? 'Save route' : 'Make route')];
+  const chipEl = route ? chip(route.enabled ? 'On' : 'Paused', route.enabled ? 'ok' : '') : null;
+  // On a phone the heading sits in the card under the app's own bar; wider, the route takes the whole page under its own bar.
+  const bar = phone ? null : h('header', { class: 'rl-bar' },
+    h('a', { class: 'link rl-bar-back', href: sectionHref('routes') }, icon('chevronLeft', 16), 'Routes'),
+    h('h2', { class: 'h3 rl-bar-name', id: 'rl-route-h' }, title, ' ', chipEl),
+    h('nav', { class: 'rl-bar-steps', 'aria-label': 'Steps' }, [[1, 'When'], [2, 'Message'], [3, 'Send to']].map(([n, t]) =>
+      h('button', { type: 'button', class: 'rl-bar-step', onclick: () => goStep(n) }, h('span', { class: 'rl-num' }, String(n)), t))),
+    h('div', { class: 'admin-inline rl-bar-btns' }, buttons));
   const card = h('section', { class: 'card admin-card', 'aria-labelledby': 'rl-route-h' },
-    h('div', { class: 'admin-inline' },
+    phone ? h('div', { class: 'admin-inline' },
       h('div', { style: 'flex: 1 1 260px; min-width: 0' },
         h('div', { class: 'label' }, h('a', { class: 'link', href: sectionHref('routes') }, 'Routes'), ' / ', route ? route.name : 'New route'),
-        h('h2', { class: 'h2', id: 'rl-route-h', style: 'margin-top: 4px' }, route ? route.name : 'New route', ' ', route ? chip(route.enabled ? 'On' : 'Paused', route.enabled ? 'ok' : '') : null)),
-      ro || !route ? null : h('button', { type: 'button', class: 'btn', onclick: e => test(e.currentTarget) }, 'Send a test'),
-      ro || !route ? null : h('button', { type: 'button', class: 'btn', onclick: e => toggle(e.currentTarget) }, route.enabled ? 'Pause' : 'Turn on'),
-      ro ? null : h('button', { type: 'button', class: 'btn btn-primary', dataset: { act: 'save-route' }, onclick: e => save(e.currentTarget) }, route ? 'Save route' : 'Make route')),
+        h('h2', { class: 'h2', id: 'rl-route-h', style: 'margin-top: 4px' }, title, ' ', chipEl)),
+      buttons) : null,
     err,
     name.el,
+    sumRow,
     step(1, 'When',
       h('div', h('div', { class: 'field-label' }, 'Events'), evBox, ro ? null : h('div', { style: 'margin-top: 8px' }, addEv)),
       h('div', { class: 'admin-inline' }, h('span', 'Only when'), matchSel, h('span', 'of these are true')),
@@ -988,8 +1042,10 @@ function routeEditor(S, v, dv, route) {
     step(3, 'Send to', destBox, h('div', { class: 'admin-pair' }, imp.el, limit), h('div', { class: 'admin-pair' }, quietBox, collectBox)),
     route ? h('div', { class: 'rl-step' }, ro ? null : h('div', h('button', { type: 'button', class: 'btn btn-danger', onclick: remove }, 'Remove route')),
       h('div', { class: 'label' }, `Last 7 days: ${fmt(route.week.sent)} sent${route.week.failed ? `, ${fmt(route.week.failed)} failed` : ''}${route.week.waiting ? `, ${fmt(route.week.waiting)} waiting` : ''}.`)) : null);
+  fold(1, folded[1]); fold(3, folded[3]);
+  unfoldAll = () => { if (folded[1]) fold(1, false); if (folded[3]) fold(3, false); };
   preview();
-  return card;
+  return phone ? card : h('div', { class: 'rl-focus stack', style: '--gap: 16px' }, bar, card);
 }
 
 /* ══ Destinations ══════════════════════════════════════════════ */

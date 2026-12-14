@@ -60,14 +60,16 @@ export function mountShell(root, { onSignOut }) {
       sideSite,
       searchBtn('side-search', 'Search devices'),
       h('div', { class: 'nav-list' }, main.map(sideItem)),
-      h('div', { class: 'side-foot' }, h('hr', { class: 'divider', style: 'margin: 0 8px 8px' }), admin.map(item), sideStatus));
+      h('div', { class: 'side-foot' }, h('hr', { class: 'divider', style: 'margin: 0 8px 8px' }), admin.map(item),
+        h('button', { type: 'button', class: 'nav-item side-slim', onclick: () => setPrefs({ fullMenu: false }) }, icon('chevronLeft'), 'Icons only in Settings'), sideStatus));
     const railItem = r => h('a', { class: 'rail-item', href: hrefOf(r), 'aria-current': curSection(r), 'aria-label': labelOf(r), title: labelOf(r), onclick: follow(r) }, icon(r.nav.icon, 20));
     setChildren(rail,
       h('a', { class: 'rail-logo', href: homeHash(can), 'aria-label': homeLabel() }, h('img', { src: '/brand/mdmlens-badge-cobalt.svg', alt: '', width: 40, height: 17 })),
       searchBtn('rail-item rail-search'),
       main.filter(r => r.nav.rail !== false).map(railItem),
       h('span', { style: 'margin-top: auto' }),
-      admin.map(railItem));
+      admin.map(railItem),
+      h('button', { type: 'button', class: 'rail-item rail-wide', 'aria-label': 'Show the full menu', title: 'Show the full menu', onclick: () => setPrefs({ fullMenu: true }) }, icon('chevronRight', 20)));
     setChildren(tabs, list.filter(r => r.nav.group !== 'insights' && tabOf(r)).map(r =>
       h('a', { class: 'tab-item', href: hrefOf(r), 'aria-current': curSection(r), onclick: follow(r) }, icon(r.nav.icon, 20), tabOf(r))));
   }
@@ -213,6 +215,10 @@ export function mountShell(root, { onSignOut }) {
     side, rail, h('div', { class: 'col' }, topbar, main, tabs));
   setChildren(root, app);
   drawNav(); drawSites(); drawHeader(); loadSiteList();
+  // Settings, on a desktop, gives the room to its own menu: the app menu shrinks to icons there unless the full one is asked for.
+  const slim = () => { app.classList.toggle('app-settings', current === 'settings'); app.classList.toggle('app-slim', current === 'settings' && !state.prefs.fullMenu); };
+  slim();
+  offs.push(on('prefs', slim));
 
   offs.push(on('site', () => { drawSites(); }));
   offs.push(on('status', () => { drawNav(); drawSites(); drawStatus(); topSearch.hidden = !canSearch(); }));
@@ -227,7 +233,7 @@ export function mountShell(root, { onSignOut }) {
     view,
     /** header: { title, sub, refresh, actions (node or array) } — missing keys keep their value. */
     setHeader(patch) { header = { ...header, ...patch }; drawHeader(); },
-    setCurrent(section) { if (section !== current) { current = section; drawNav(); } },
+    setCurrent(section) { if (section !== current) { current = section; drawNav(); slim(); } },
     focusHeading() { h1.focus({ preventScroll: true }); },
     destroy() { offs.forEach(off => off()); clearInterval(tick); },
   };

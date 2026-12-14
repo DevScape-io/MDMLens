@@ -17,7 +17,7 @@ export const ROLE_LABELS = { owner: 'Owner', admin: 'Administrator', viewer: 'Vi
 export const state = {
   status: null,            // the last /api/status answer (see data.js loadStatus)
   site: 'all',             // 'all', a site id, or '-1' (devices with no site)
-  prefs: { scheme: 'light', textSize: 'default' },
+  prefs: { scheme: 'light', textSize: 'default', fullMenu: false },
 };
 
 /* ── Events ──────────────────────────────────────────────────────
@@ -75,6 +75,8 @@ const PREFS_KEY = 'mdmlens-prefs';
 const clean = p => ({
   scheme: SCHEMES.some(s => s.id === p?.scheme) ? p.scheme : 'light',
   textSize: TEXT_SIZES.some(s => s.id === p?.textSize) ? p.textSize : 'default',
+  // In Settings the app menu shrinks to icons unless this is on.
+  fullMenu: p?.fullMenu === true,
 });
 function readPrefs(key) {
   try { const raw = localStorage.getItem(key); return raw ? clean(JSON.parse(raw)) : null; } catch { return null; }

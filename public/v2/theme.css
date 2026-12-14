@@ -358,6 +358,16 @@ html, body { margin: 0; }
 .mdm .side-refresh[hidden] { display: none; }
 .mdm .side-status > span { display: block; }
 @media (min-width: 1024px) { .mdm .head-updated, .mdm .head-refresh { display: none; } }
+/* Settings on a desktop: the icon rail in place of the sidebar (shell.js, app-slim), with a way back to the full menu. */
+.mdm .rail-wide, .mdm .side-slim { display: none; }
+.mdm .rail-wide { border: 0; background: none; cursor: pointer; }
+.mdm .side-slim { border: 0; background: none; font: inherit; cursor: pointer; text-align: left; width: 100%; }
+@media (min-width: 1024px) {
+  .mdm .app-slim > .side { display: none; }
+  .mdm .app-slim > .rail { display: flex; }
+  .mdm .app-slim .rail-wide { display: flex; }
+  .mdm .app-settings:not(.app-slim) .side-slim { display: flex; }
+}
 .mdm .rail { display: none; width: 68px; flex: none; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0; background: var(--surface); border-right: var(--bw) solid var(--border); position: sticky; top: 0; height: var(--vh); overflow-y: auto; }
 .mdm .rail-logo { display: flex; margin-bottom: 10px; border-radius: 6px; }
 .mdm .rail-logo img { display: block; border-radius: 4px; }
