@@ -12,7 +12,7 @@ import { can, setSite } from '../state.js';
 import { loadFleet, settings, scope } from '../data.js';
 import { fmt, pct, count, fmtDay, fmtDate } from '../format.js';
 import { href } from '../pages.js';
-import { ensureStyle, statCard, versionsCard, modelsCard, deviceList, seenText, arriveWith, forgetQuery, securityColumns, freeColumn, typeSwitch, summaryStrip, chartsToggle } from './lists-common.js';
+import { ensureStyle, statCard, versionsCard, modelsCard, deviceList, seenText, arriveWith, forgetQuery, seenOnly, seenNote, securityColumns, freeColumn, typeSwitch, summaryStrip, chartsToggle } from './lists-common.js';
 
 const NO_ROLE = 'No role set';
 const ROLE_COLS = 8;          // roles with their own column; smaller ones fold into "Other roles"
@@ -42,7 +42,7 @@ async function render(ctx) {
 
   const phone = ctx.bp === 'phone', desktop = ctx.bp === 'desktop';
   const L = f.targets, stale = settings.staleDays(), site = ctx.site;
-  const M = scope.mobile(f.mobile);
+  const M = seenOnly(ctx, scope.mobile(f.mobile));
   const siteName = k => scope.name(k, f.sites);
   const managed = M.filter(d => d.managed).length, unmanaged = M.length - managed;
   const behind = M.filter(d => fleet.isBehind(d, L)).length;
@@ -233,5 +233,5 @@ async function render(ctx) {
 
   return h('div', { class: 'stack mobile-devices' },
     h('div', { class: 'lists-head' }, typeSwitch('mobile', { computers: scope.computers(f.computers).length, mobile: M.length })),
-    banner, strip, charts.panel, list.node);
+    seenNote(ctx, { phone }), banner, strip, charts.panel, list.node);
 }

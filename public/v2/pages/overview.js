@@ -85,8 +85,8 @@ async function render(ctx) {
      n = how many devices; href = where its list is. The list itself
      comes from shared/fleet.js: the server sends notices about the same alerts. */
   function alertList() {
-    return fleet.attentionAlerts({ computers: C, mobile: M, fleetMobile: f.mobile, fleetComputers: f.computers, targets: L, staleDays: stale, trackedApps: settings.trackedApps(), requirements: settings.requirements(), services: services.checks, fmt })
-      .map(a => ({ ...a, href: a.list.id ? href(a.list.page, a.list.id) : href(a.list.page, a.list.query) }));
+    return fleet.attentionAlerts({ computers: C, mobile: M, fleetMobile: f.mobile, fleetComputers: f.computers, targets: L, staleDays: stale, seenDays: settings.attentionSeenDays(), trackedApps: settings.trackedApps(), requirements: settings.requirements(), services: services.checks, fmt })
+      .map(a => ({ ...a, href: a.list.id ? href(a.list.page, a.list.id, a.list.query || {}) : href(a.list.page, a.list.query || {}) }));
   }
 
   async function alertAction(a, action, undo) {
@@ -163,6 +163,10 @@ async function render(ctx) {
     return h('section', { class: 'card', 'aria-labelledby': 'attn-h' },
       h('div', { class: 'card-head' }, h('h2', { class: 'h2', id: 'attn-h', style: 'flex-grow: 1' }, 'Needs attention'),
         open ? chip(`${fmt(open)} open`) : chip('All clear', 'ok')),
+      // Settings › Organization can leave out devices not seen for a while: say so, so the counts aren't a surprise.
+      settings.attentionSeenDays() ? h('div', { class: 'label attn-seen', style: 'padding: 0 20px 10px' },
+        `Counting devices seen in the last ${fmt(settings.attentionSeenDays())} days`,
+        can('readSettings') ? [' · ', h('a', { class: 'link', href: '#/settings/organization' }, 'Change')] : null) : null,
       ui.alertErr ? h('div', { class: 'alert', role: 'alert', style: 'margin: 0 20px 12px' }, ui.alertErr) : null,
       relayRow,
       shown.length ? shown.map(row) : relayRow ? null : h('div', { class: 'row attn-clear' },

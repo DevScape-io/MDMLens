@@ -10,7 +10,7 @@ import { can } from '../state.js';
 import { loadFleet, settings, scope } from '../data.js';
 import { fmt, pct, plural, count, fmtDay, fmtDate } from '../format.js';
 import { href } from '../pages.js';
-import { ensureStyle, versionsCard, modelsCard, deviceList, seenText, arriveWith, forgetQuery, securityColumns, freeColumn, typeSwitch, summaryStrip, chartsToggle } from './lists-common.js';
+import { ensureStyle, versionsCard, modelsCard, deviceList, seenText, arriveWith, forgetQuery, seenOnly, seenNote, securityColumns, freeColumn, typeSwitch, summaryStrip, chartsToggle } from './lists-common.js';
 
 export default { render };
 
@@ -35,7 +35,7 @@ async function render(ctx) {
 
   const phone = ctx.bp === 'phone', desktop = ctx.bp === 'desktop';
   const L = f.targets, stale = settings.staleDays();
-  const C = scope.computers(f.computers);
+  const C = seenOnly(ctx, scope.computers(f.computers));
   const siteName = k => scope.name(k, f.sites);
   const managed = C.filter(c => c.mdmManaged);
   const unmanaged = C.length - managed.length;
@@ -200,6 +200,6 @@ async function render(ctx) {
 
   return h('div', { class: 'stack computers' },
     h('div', { class: 'lists-head' }, typeSwitch('computers', { computers: C.length, mobile: scope.mobile(f.mobile).length })),
-    banner, strip, charts.panel,
+    seenNote(ctx, { phone }), banner, strip, charts.panel,
     list.node);
 }

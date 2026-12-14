@@ -368,6 +368,24 @@ describe('needs attention: the alert list the page shows and the server sends no
     assert.equal(alone.n, 0);
     assert.equal(inFleet.n, 1);
   });
+
+  test('seenDays leaves out devices not seen for longer, and the lists it links to carry ?seen=', () => {
+    const all = Object.fromEntries(list().map(a => [a.id, a])), by = Object.fromEntries(list({ seenDays: 30 }).map(a => [a.id, a]));
+    // The Mac last seen 45 days ago (no Bootstrap token) and the iPad seen 31 days ago (old Forms) drop out.
+    assert.equal(by['bootstrap-token'].n, 0);
+    assert.equal(by['stale-computers'].n, 0);
+    assert.equal(by['stale-mobile'].n, 0);
+    assert.equal(by['app:com.example.forms'].n, all['app:com.example.forms'].n - 1);
+    assert.equal(by['unmanaged-computers'].n, 1);
+    assert.equal(by['unmanaged-mobile'].n, 1);
+    assert.deepEqual(by['unmanaged-computers'].list, { page: 'computers', query: { filter: 'unmanaged', seen: 30 } });
+    assert.deepEqual(by['app:com.example.forms'].list, { page: 'apps', id: 'com.example.forms', query: { seen: 30 } });
+    assert.equal(by['jamf-services'].list.query, undefined);
+    // A device with no date is kept; off, empty or out of range is every device.
+    assert.equal(list({ seenDays: 30, computers: [mac('26.1', undefined, { mdmManaged: false, siteId: '1' })] }).find(a => a.id === 'unmanaged-computers').n, 1);
+    for (const v of [null, 0, '', 4000, 2.5]) assert.equal(list({ seenDays: v }).find(a => a.id === 'bootstrap-token').n, 1, String(v));
+    assert.equal(F.seenLimit('30'), 30);
+  });
 });
 
 test('tracked Mac apps are counted on managed Macs', () => {

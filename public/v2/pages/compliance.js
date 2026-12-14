@@ -14,6 +14,7 @@ import { loadFleet, settings, scope } from '../data.js';
 import { fmt, pct, plural, count, fmtDay } from '../format.js';
 import { href } from '../pages.js';
 import { pageHead, clearPageHead, notConnected, fleetBanners, ensureStyle as detailStyle } from './detail-common.js';
+import { seenOnly, seenNote } from './lists-common.js';
 
 const PER_PAGE = 25;
 const PLATFORMS = [['all', 'All devices'], ['mac', 'Macs'], ['mobile', 'iPhone and iPad']];
@@ -585,7 +586,7 @@ function requirementPage(ctx, f, reqs, manage) {
     }));
   }
   const mac = fleet.reqPlatform(r) === 'mac';
-  const all = mac ? f.computers : f.mobile, list = scope.devices(all);
+  const all = mac ? f.computers : f.mobile, list = seenOnly(ctx, scope.devices(all));
   const s = fleet.reqStats(r, list);
   const offSite = state.site !== 'all' && s.sites && !s.sites.includes(state.site);
   const about = `${mac ? 'Macs' : 'iPhone and iPad'} · ${s.kindWord} · at ${sitesText(r, siteName)}`;
@@ -656,7 +657,7 @@ function requirementPage(ctx, f, reqs, manage) {
   });
 
   return h('div', { class: 'stack', dataset: { page: 'compliance', req: r.id } },
-    fleetBanners(f, ctx, [mac ? 'computers' : 'mobile']),
+    seenNote(ctx, { phone }), fleetBanners(f, ctx, [mac ? 'computers' : 'mobile']),
     reqs.length > 1 ? pickRow : (manage ? h('div', manage) : null),
     nameBlock,
     cards,

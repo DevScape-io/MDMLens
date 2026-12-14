@@ -53,6 +53,8 @@ export async function loadStatus() {
 /** The display settings carried by the status call, with their defaults. */
 export const settings = {
   staleDays: () => state.status?.staleDays || 30,
+  /** Needs attention counts only devices seen in the last this many days; null: every device. */
+  attentionSeenDays: () => state.status?.attentionSeenDays ?? null,
   trackedApps: () => (Array.isArray(state.status?.trackedApps) ? state.status.trackedApps : []),
   /** Compliance requirements (lib/requirements.js), limited to this account's sites. */
   requirements: () => (Array.isArray(state.status?.requirements) ? state.status.requirements : []),

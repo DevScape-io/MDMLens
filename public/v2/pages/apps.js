@@ -10,6 +10,7 @@ import { loadFleet, settings, scope } from '../data.js';
 import { fmt, pct, plural, count } from '../format.js';
 import { href } from '../pages.js';
 import { pageHead, clearPageHead, notConnected, fleetBanners, pager } from './detail-common.js';
+import { seenOnly, seenNote } from './lists-common.js';
 
 const PER_PAGE = 10;
 const VERSIONS_SHOWN = 8;     // more installed versions than this fold behind "Show all"
@@ -68,7 +69,7 @@ async function render(ctx) {
 
   /* ── Numbers ── */
   // The devices of the app's platform: Macs for a Mac app, mobile devices otherwise.
-  const all = mac ? f.computers : f.mobile, M = mac ? scope.computers(all) : scope.mobile(all);
+  const all = mac ? f.computers : f.mobile, M = seenOnly(ctx, mac ? scope.computers(all) : scope.mobile(all));
   const a = fleet.appStats(spec, M, all);
   const within = fleet.appScope(M).filter(d => fleet.appApplies(spec, d));       // the devices that could report it
   const page = mac ? 'computers' : 'mobile', modelOf = d => d.model || d.hardwareModel || '';
@@ -190,7 +191,7 @@ async function render(ctx) {
   }
 
   return h('div', { class: 'stack', dataset: { page: 'apps', app: a.bundleId } },
-    banners,
+    seenNote(ctx, { phone }), banners,
     pickRow,
     nameBlock,
     cards,

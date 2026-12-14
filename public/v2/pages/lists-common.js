@@ -598,6 +598,26 @@ export function arriveWith(ctx, apply) {
 }
 export function forgetQuery(ctx) {
   if (!ctx.keep.query) return;
-  ctx.keep.query = '';
-  try { history.replaceState(null, '', `#/${ctx.path}`); } catch { /* the address keeps its query; nothing else changes */ }
+  // ?seen= stays: it limits the whole page, not the filter that was picked.
+  const seen = seenAsked(ctx);
+  ctx.keep.query = seen ? `seen=${seen}` : '';
+  try { history.replaceState(null, '', `#/${ctx.path}${seen ? `?seen=${seen}` : ''}`); } catch { /* the address keeps its query; nothing else changes */ }
+}
+
+/* ?seen=N, from a Needs attention alert while Settings counts only devices seen
+   in the last N days: the page shows only those devices (and any with no date to
+   judge), so its numbers match the alert, with a note and a way to show them all. */
+export const seenAsked = ctx => fleet.seenLimit(ctx.query && ctx.query.seen);
+export function seenOnly(ctx, list) {
+  const n = seenAsked(ctx);
+  return n ? list.filter(d => fleet.seenWithin(d, n)) : list;
+}
+export function seenNote(ctx, { phone } = {}) {
+  const n = seenAsked(ctx);
+  if (!n) return null;
+  const rest = Object.entries(ctx.query || {}).filter(([k]) => k !== 'seen');
+  const all = () => { location.hash = `#/${ctx.path}${rest.length ? `?${new URLSearchParams(rest)}` : ''}`; };
+  return h('div', { class: 'banner lists-seen', role: 'note', dataset: { part: 'seen' } },
+    h('span', { style: 'flex: 1 1 260px' }, `Only devices seen in the last ${fmt(n)} days, as Needs attention counts them.`),
+    h('button', { type: 'button', class: ['btn', phone && 'btn-touch'], onclick: all }, 'Show every device'));
 }

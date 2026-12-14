@@ -493,6 +493,10 @@ function isStale(d, days, now) {
   const n = daysSinceSeen(d, now);
   return n !== null && n >= days;
 }
+// Seen in the last `days` days, the other side of isStale: a device with no date is kept.
+function seenWithin(d, days, now) { return !isStale(d, days, now); }
+// The "count only devices seen in the last N days" setting, or a ?seen= in an address: 1–3650, else none (null).
+function seenLimit(v) { const n = Number(v); return v !== null && v !== '' && Number.isInteger(n) && n >= 1 && n <= 3650 ? n : null; }
 
 function parseFleetDate(v) {
   if (!v) return null;
@@ -1071,13 +1075,19 @@ function osUpdateProgress(devices, plans, L, mac) {
      fleetComputers      the same for Mac apps (default: `computers`)
      targets             fleetTargets() for the whole fleet
      staleDays, trackedApps   the settings
+     seenDays            optional (the attentionSeenDays setting): count only devices
+                         seen in the last this many days (or with no date to judge);
+                         each list link then carries ?seen= so the list matches
      services            optional: /api/jamf-services `checks` (ADE, VPP, CA dates)
      fmt                 how a number is written (default "1,284")
    Each alert: id (fixed, decisions are remembered by it), n (how many devices),
    tone 'bad' | 'warn', noun, title, name, kind, note and `list`, where its
    devices are listed: { page, id?, query? }. Alerts with n = 0 are included. */
 function attentionAlerts(o) {
-  const C = o.computers || [], M = o.mobile || [], L = o.targets, stale = o.staleDays, now = o.now;
+  const L = o.targets, stale = o.staleDays, now = o.now;
+  const seen = seenLimit(o.seenDays);
+  const C0 = o.computers || [], M0 = o.mobile || [];
+  const C = seen ? C0.filter(d => seenWithin(d, seen, now)) : C0, M = seen ? M0.filter(d => seenWithin(d, seen, now)) : M0;
   const fmt = o.fmt || (n => Number(n || 0).toLocaleString('en-US'));
   const plural = (n, one, many) => (n === 1 ? one : (many || one + 's'));
   const count = (n, one) => `${fmt(n)} ${plural(n, one)}`;
@@ -1139,7 +1149,7 @@ function attentionAlerts(o) {
   ];
   (o.trackedApps || []).forEach(spec => {
     const mac = appPlatform(spec) === 'mac', noun = mac ? 'computer' : 'mobile device';
-    const a = appStats(spec, mac ? C : M, mac ? (o.fleetComputers || C) : (o.fleetMobile || M)), n = a.outdated.length;
+    const a = appStats(spec, mac ? C : M, mac ? (o.fleetComputers || C0) : (o.fleetMobile || M0)), n = a.outdated.length;
     list.push({ id: `app:${a.bundleId}`, n, tone: 'warn', noun, title: `${spec.name} is out of date on ${count(n, noun)}`, name: `${spec.name} out of date`, kind: `out-of-date installs of ${spec.name}`,
       note: `Tracked app · installed version is older than ${a.target}`, list: { page: 'apps', id: a.bundleId } });
   });
@@ -1150,6 +1160,8 @@ function attentionAlerts(o) {
     list.push({ id: `req:${r.id}`, n, tone: 'bad', noun, title: `${count(n, noun)} ${plural(n, 'does', 'do')} not meet “${r.name}”`, name: `${r.name} not met`, kind: `devices not meeting ${r.name}`,
       note: `Compliance requirement · ${s.describe}`, list: { page: 'compliance', id: r.id } });
   });
+  // The lists behind the device alerts show the same devices: ?seen= limits them too.
+  if (seen) list.forEach(a => { if (a.id !== 'jamf-services') a.list = { ...a.list, query: { ...(a.list.query || {}), seen } }; });
   return list;
 }
 
@@ -1379,7 +1391,7 @@ if (typeof module !== 'undefined' && module.exports) {
     getMacMajor, getIOSMajor, macOrd, iosOrd, normalizeVersion, compareVersions, versionStats,
     osTarget, fleetTargets, meetsMacTarget, meetsIOSTarget, canMeetTarget, macCanMeetTarget, iosCanMeetTarget, replacementList, macMajorAt, iosMajorAt, POLICY_MODES, isBehind, mobileType, osLabel, tokenState, siteKey, bySite,
     appPlatform, appDevices, isComputer, appScope, scopeNoun, appHit, appApplies, appStats,
-    reqPlatform, reqDevices, reqApplies, reqDescribe, reqKindWord, reqResult, reqStats, checkWords, deviceCompliance, complianceRows, complianceCounts, lastSeen, daysSinceSeen, isStale, parseFleetDate, pctOf, TREND_METRICS, ableTrend, dayCounts, dayVersions, computerKind, fvState, recoveryKeyState, modelYear, ageInfo, ageBasis, ageYears, roleOf, roleStats, attentionAlerts, osUpdateProgress, daysUntil, mdmProfileExpiring, serviceExpiries, EXPIRY_SOON_DAYS, EXPIRY_URGENT_DAYS,
+    reqPlatform, reqDevices, reqApplies, reqDescribe, reqKindWord, reqResult, reqStats, checkWords, deviceCompliance, complianceRows, complianceCounts, lastSeen, daysSinceSeen, isStale, seenWithin, seenLimit, parseFleetDate, pctOf, TREND_METRICS, ableTrend, dayCounts, dayVersions, computerKind, fvState, recoveryKeyState, modelYear, ageInfo, ageBasis, ageYears, roleOf, roleStats, attentionAlerts, osUpdateProgress, daysUntil, mdmProfileExpiring, serviceExpiries, EXPIRY_SOON_DAYS, EXPIRY_URGENT_DAYS,
     sipState, gatekeeperState, firewallState, xprotectBehind, LOW_DISK_GB, freeGb, lowOnSpace,
     setSecurityFeed, securityFeed, exposurePlatform, osExposure, exploitedExposed, osLineEnded, daysMissingUpdate, LINE_ENDED_DAYS,
     PATCH_SPEED_GOAL, PATCH_SPEED_DAYS, releaseDays, releasesOn, patchedFor, patchSpeed, patchSpeedMedian,

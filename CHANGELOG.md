@@ -3,6 +3,15 @@
 All notable changes to MDMLens are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- **Needs attention can leave out devices not seen for a while**: Settings ›
+  Organization › "Needs attention counts devices seen in the last … days"
+  (empty, the default, counts every device). The alerts, their notices and
+  `/api/read/alerts` follow it; Home says so under the heading, and each alert
+  opens its list limited the same way, with **Show every device**.
+
 ## 1.2.0 — 2026-12-13
 
 MDMLens can now take Jamf Pro's webhooks and send each event where it should

@@ -314,6 +314,9 @@ describe('one server, from an open-mode config to accounts in use', () => {
 
   test('upgrade: the old settings are dropped at the next save, and the rest is kept', async () => {
     assert.equal((await call(admin, 'PUT', '/api/admin/display', { staleDays: 45 })).json.staleDays, 45);
+    assert.equal((await call(admin, 'PUT', '/api/admin/display', { attentionSeenDays: 30 })).json.attentionSeenDays, 30);
+    assert.equal((await call(admin, 'PUT', '/api/admin/display', { attentionSeenDays: 5000 })).status, 400);
+    assert.equal((await call(admin, 'PUT', '/api/admin/display', { attentionSeenDays: 0 })).json.attentionSeenDays, null);
     const saved = savedConfig();
     assert.equal(saved.admin, undefined);
     assert.equal(saved.access?.mode, undefined);

@@ -591,6 +591,17 @@ or Gatekeeper off, and devices low on space (under 20 GB free on a Mac, 5 GB on
 an iPhone or iPad, where an OS update may not fit). The settings count only
 Macs that report them; the Jamf Pro API role already reads them.
 
+**Leaving out devices not seen for a while.** Settings › Organization ›
+**Needs attention counts devices seen in the last … days** (empty: every
+device). With 30, a device whose last check-in or inventory update is 30 or
+more days old is left out of every Needs attention alert, the notices and the
+daily email about them, and `/api/read/alerts`; devices with no date are still
+counted. Home says "Counting devices seen in the last 30 days" under the
+heading, and each alert opens its list limited the same way (`?seen=30`), with
+**Show every device** to see the rest. The "not seen in N+ days" alerts then
+count only devices that went quiet within that window, so with a limit at or
+below the stale setting they stay at zero.
+
 All of it is read again with every refresh.
 
 ### API tokens (read-only access for other tools)

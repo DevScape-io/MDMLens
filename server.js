@@ -275,6 +275,8 @@ function displaySettings() {
     patchPolicy: { mac: policyRule(d.patchPolicy?.mac), ios: policyRule(d.patchPolicy?.ios) },
     // A device not seen (check-in / inventory) for this many days is flagged as stale.
     staleDays: Number.isInteger(d.staleDays) && d.staleDays >= 7 && d.staleDays <= 365 ? d.staleDays : 30,
+    // Needs attention counts only devices seen in the last this many days (null: every device).
+    attentionSeenDays: fleet.seenLimit(d.attentionSeenDays),
     // The inventory is fetched from Jamf Pro again once it is this many hours old (0 = never on its own).
     refreshHours: REFRESH_HOURS.includes(d.refreshHours) ? d.refreshHours : 4,
     // Jamf Setup, or an in-house tool like it: the user picks a role on the
@@ -993,6 +995,7 @@ app.get('/api/status', (req, res) => {
     requirements:       scopeTrackedApps(siteScope(req), d.requirements),
     patchPolicy:        d.patchPolicy,
     staleDays:          d.staleDays,
+    attentionSeenDays:  d.attentionSeenDays,
     refreshHours:       d.refreshHours,
     roleTool:           d.roleTool,
     twoStep:            twoStepStatus(user),
@@ -1507,6 +1510,7 @@ app.get('/api/admin/config', requireCan('readSettings'), (req, res) => {
     requirements:    scopeTrackedApps(siteScope(req), displaySettings().requirements),
     patchPolicy:     displaySettings().patchPolicy,
     staleDays:       displaySettings().staleDays,
+    attentionSeenDays: displaySettings().attentionSeenDays,
     refreshHours:    displaySettings().refreshHours,
     roleTool:        displaySettings().roleTool,
     updatedAt:       j.updatedAt ?? null,
@@ -1591,6 +1595,7 @@ function describeDisplayChange(a, b) {
   if (a.reportedBy !== b.reportedBy) out.push(`report author to "${b.reportedBy}"`);
   if (a.fiscalYearStartMonth !== b.fiscalYearStartMonth) out.push(`fiscal year start to month ${b.fiscalYearStartMonth}`);
   if (a.staleDays !== b.staleDays) out.push(`stale devices to ${b.staleDays} days`);
+  if (a.attentionSeenDays !== b.attentionSeenDays) out.push(`Needs attention to ${b.attentionSeenDays ? `devices seen in the last ${b.attentionSeenDays} days` : 'every device'}`);
   if (a.refreshHours !== b.refreshHours) out.push(`automatic refresh to ${b.refreshHours ? `every ${b.refreshHours} ${b.refreshHours === 1 ? 'hour' : 'hours'}` : 'off'}`);
   if (JSON.stringify(a.patchPolicy) !== JSON.stringify(b.patchPolicy)) out.push(`patching target to macOS ${rule(b.patchPolicy.mac)}, iOS ${rule(b.patchPolicy.ios)}`);
   if (JSON.stringify(a.roleTool) !== JSON.stringify(b.roleTool)) {
@@ -1618,7 +1623,7 @@ function describeDisplayChange(a, b) {
 // apps. The page saves each one as it changes, so only the fields present in
 // the request are touched.
 app.put('/api/admin/display', requireCan('configure'), (req, res) => {
-  const { orgName, reportedBy, trackedApps, requirements, fiscalYearStartMonth, patchPolicy, staleDays, refreshHours, roleTool } = req.body ?? {};
+  const { orgName, reportedBy, trackedApps, requirements, fiscalYearStartMonth, patchPolicy, staleDays, attentionSeenDays, refreshHours, roleTool } = req.body ?? {};
   const current = displaySettings();
   const next = { ...current };
   if (orgName !== undefined) next.orgName = String(orgName ?? '').trim().slice(0, 80);
@@ -1634,6 +1639,12 @@ app.put('/api/admin/display', requireCan('configure'), (req, res) => {
     const n = Number(staleDays);
     if (!Number.isInteger(n) || n < 7 || n > 365) return res.status(400).json({ error: 'Stale devices: choose between 7 and 365 days.' });
     next.staleDays = n;
+  }
+  if (attentionSeenDays !== undefined) {
+    // null, '' or 0: every device.
+    const off = attentionSeenDays === null || attentionSeenDays === '' || attentionSeenDays === 0;
+    if (!off && fleet.seenLimit(attentionSeenDays) === null) return res.status(400).json({ error: 'Needs attention: choose between 1 and 3650 days, or leave it empty for every device.' });
+    next.attentionSeenDays = off ? null : fleet.seenLimit(attentionSeenDays);
   }
   if (refreshHours !== undefined) {
     if (!REFRESH_HOURS.includes(refreshHours)) return res.status(400).json({ error: `Automatic refresh: choose ${REFRESH_HOURS.filter(Boolean).join(', ')} hours, or 0 for off.` });
@@ -3117,7 +3128,7 @@ async function readApi(req, res) {
     const alerts = fleet.attentionAlerts({
       computers: C, mobile: M, fleetComputers: computers.data, fleetMobile: mobile.data,
       targets: fleet.fleetTargets(computers.data, mobile.data, display.patchPolicy),
-      staleDays: display.staleDays, trackedApps: scopeTrackedApps(scope, display.trackedApps),
+      staleDays: display.staleDays, seenDays: display.attentionSeenDays, trackedApps: scopeTrackedApps(scope, display.trackedApps),
       requirements: scopeTrackedApps(scope, display.requirements),
       services: loadCache(SERVICES_CACHE)?.data?.checks,
     }).filter(a => !off.has(a.id)).map(a => ({ id: a.id, count: a.n, level: a.tone === 'bad' ? 'critical' : 'warning', name: a.name, title: a.title }));
@@ -3356,7 +3367,7 @@ function currentAlerts() {
   return {
     alerts: fleet.attentionAlerts({
       computers: cc.data, mobile: mc.data, targets: fleet.fleetTargets(cc.data, mc.data, display.patchPolicy),
-      staleDays: display.staleDays, trackedApps: display.trackedApps, requirements: display.requirements,
+      staleDays: display.staleDays, seenDays: display.attentionSeenDays, trackedApps: display.trackedApps, requirements: display.requirements,
       services: loadCache(SERVICES_CACHE)?.data?.checks,
     }),
     disabled: loadAlerts().disabled,

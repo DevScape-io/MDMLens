@@ -58,7 +58,7 @@ const firstName = name => String(name || '').trim().split(/\s+/)[0] || 'They';
 const SECTIONS = [
   { group: 'Workspace', items: [
     { id: 'jamf', label: 'Jamf Pro', need: 'readSettings', ro: true, words: 'connection api client url certificate self-signed', cards: S => [S.connSlot] },
-    { id: 'organization', label: 'Organization', need: 'readSettings', ro: true, words: 'name report footer fiscal year logo', cards: S => [orgCard(S)] },
+    { id: 'organization', label: 'Organization', need: 'readSettings', ro: true, words: 'name report footer fiscal year logo needs attention last seen stale days', cards: S => [orgCard(S)] },
   ] },
   { group: 'Fleet standards', items: [
     { id: 'updates', label: 'Update targets', need: 'readSettings', ro: true, words: 'patching policy os version up to date grace', cards: S => [patchCard(S)] },
@@ -346,6 +346,13 @@ function orgCard(S) {
   const staleEl = h('div', h('label', { class: 'field-label', for: 'set-stale' }, 'Count a device as not seen after'),
     h('div', { style: 'display: flex; align-items: center; gap: 8px' }, stale, h('span', { class: 'sub' }, 'days without a check-in')),
     h('div', { class: 'field-help', id: 'set-stale-help' }, "A Mac's last check-in or a mobile device's last inventory update. Between 7 and 365 days."));
+  // Needs attention: leave out devices not seen for this many days. Empty is every device (sent as 0).
+  const seenBox = h('input', { id: 'set-attn-seen', class: ['field', S.touch], type: 'number', min: 1, max: 3650, step: 1, inputmode: 'numeric', value: c.attentionSeenDays ? String(c.attentionSeenDays) : '',
+    placeholder: 'Any', disabled: ro, style: 'width: 96px', 'aria-describedby': 'set-attn-seen-help' });
+  auto(seenBox, 'attentionSeenDays', v => (v.trim() === '' ? 0 : Number(v)));
+  const seenEl = h('div', h('label', { class: 'field-label', for: 'set-attn-seen' }, 'Needs attention counts devices seen in the last'),
+    h('div', { style: 'display: flex; align-items: center; gap: 8px' }, seenBox, h('span', { class: 'sub' }, 'days')),
+    h('div', { class: 'field-help', id: 'set-attn-seen-help' }, 'Devices not seen for longer are left out of Needs attention, its notices and the lists it opens. Leave it empty to count every device. Devices with no date are always counted.'));
   const every = n => (n === 0 ? 'Off (only the Refresh button)' : n === 1 ? 'Every hour' : n === 24 ? 'Once a day' : `Every ${n} hours`);
   const refresh = field({ label: 'Refresh from Jamf Pro automatically', tag: 'select', disabled: ro, touch: phone, id: 'set-refresh',
     help: 'How old the device data may get before MDMLens fetches it again. Each refresh is the same work for Jamf Pro as one press of Refresh.',
@@ -356,7 +363,7 @@ function orgCard(S) {
     h('h2', { class: 'h2', id: 'org-h' }, 'Organization'),
     h('div', { class: 'admin-grid' }, org.el, staleEl),
     h('div', { class: 'admin-grid' }, rby.el, fy.el),
-    h('div', { class: 'admin-grid' }, refresh.el),
+    h('div', { class: 'admin-grid' }, refresh.el, seenEl),
     ro ? null : note.el);
 }
 
