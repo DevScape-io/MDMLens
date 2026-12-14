@@ -3,24 +3,24 @@
 All notable changes to MDMLens are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 1.2.0 — 2026-12-13
 
-### Added
-- **Encryption key for stored secrets.** MDMLens can now encrypt the secrets it
-  keeps in `/data` with a key held outside it (`MDMLENS_SECRET_KEY`, or a
-  root-only file mounted at `/run/secrets/mdmlens_key`). `deploy/secret-key.sh`
-  makes the key and mounts it; the log shows its fingerprint at start-up. Nothing
-  uses it yet: it is the groundwork for Jamf webhooks and their destinations.
-- **Stored secrets are encrypted** when that key is set up: the Jamf client
-  secret, SMTP password and webhook address in `config.json`. Secrets saved by an
-  earlier version are encrypted at the first start with the key. A secret that
-  cannot be decrypted (the key is missing or different) is kept as it is and
-  reported in the log, never thrown away.
-- **Groundwork for Jamf webhooks** (off until turned on): a SQLite database,
-  `relay.db`, for events and the messages sent for them; a snapshot command for
-  consistent backups, which the deploy helper now uses; and a log line when the
-  server is kept busy for more than a quarter of a second, to measure whether
-  webhooks would have to wait during a refresh from Jamf Pro.
+MDMLens can now take Jamf Pro's webhooks and send each event where it should
+go: Slack, Teams, email, Discord, ntfy, Pushover, PagerDuty or any HTTP
+address, with a message you write once. It is off until turned on in
+Settings › Jamf webhooks, and `relay.db` is not made until then.
+
+### Upgrading from 1.1.0
+- **Back up `/data` before upgrading** (`deploy/mdmlens-deploy` does this on
+  every deploy).
+- The image now runs on **Node.js 24** (for its built-in SQLite). Docker
+  installs need nothing more; running from source needs Node.js 24 or newer.
+- **Going back to 1.1.0 after setting up the encryption key:** 1.1.0 cannot
+  read secrets this version has encrypted. Restore the backup from before the
+  upgrade, or enter the Jamf client secret, SMTP password and webhook address
+  again.
+
+### Added: Jamf webhooks and where they go
 - **Receiving Jamf Pro webhooks** (off until turned on): `POST /in/jamf`, outside
   the signed-in pages, accepts JSON webhooks carrying the `X-MDMLens-Key` header.
   Each is stored before it is answered (202), with its type, device, outcome and
@@ -45,6 +45,18 @@ All notable changes to MDMLens are listed here. Versions follow
   and **Collect into one message** every N minutes.
 - **Pushover** and **PagerDuty** (Events API v2) destinations; HTTP destinations
   can have their own JSON body (Liquid). **Export CSV** on the Event log.
+- **Settings › Webhooks and alerts**: Jamf webhooks (on/off, keys, Jamf Cloud's
+  addresses), Event log (filters, each event with what Jamf Pro sent and every
+  message, Send again), Routes and Destinations (Send test). Home lists Jamf
+  messages that failed under Needs attention; device pages show recent Jamf events.
+
+### Added: writing the message
+- **Message formatting, written once**: bold, italic and links in a route's
+  message (B, I and Link buttons, ⌘B/⌘I/⌘K) go to each app in its own form:
+  Slack mrkdwn, Markdown for Teams and Discord, HTML for email and Pushover,
+  plain words for ntfy, PagerDuty and HTTP. Slack's `*bold*` still works, and now
+  shows in Teams too. Values from the event are never read as formatting. Route
+  code gets `text_slack` and `text_teams`.
 - **Slack and Teams layouts per route.** A builder makes a Block Kit message for
   Slack and an Adaptive Card for Teams: the title in bold, the message, the
   fields you pick (site, model, OS, user, serial, result, policy and more) as
@@ -54,26 +66,32 @@ All notable changes to MDMLens are listed here. Versions follow
   and `events` for collected messages); it is checked on a sample event when
   saved, and if it fails when sending the builder's layout goes instead. The
   route editor previews both, with the JSON sent.
-- **Message formatting, written once**: bold, italic and links in a route's
-  message (B, I and Link buttons, ⌘B/⌘I/⌘K) go to each app in its own form:
-  Slack mrkdwn, Markdown for Teams and Discord, HTML for email and Pushover,
-  plain words for ntfy, PagerDuty and HTTP. Slack's `*bold*` still works, and now
-  shows in Teams too. Values from the event are never read as formatting. Route
-  code gets `text_slack` and `text_teams`.
 - **The route preview shows each destination** the route sends to, with notes on
   what will differ there (and a "to check" mark when something won't come out as
   written), in place of the Slack / Teams / others tabs.
+- **A destination's own version of a route's message** ("Change just for …"):
+  its own title, message, fields and Slack or Teams layout or code; the shared
+  message no longer reaches it until "Use the shared message again".
 - **More room in Settings.** On a desktop the app menu shrinks to icons in
   Settings (the full one stays a click away), and a route opens on a page of
   its own with a bar for its steps, Send a test and Save. A saved route opens
   on its message, with When and Send to as one-line summaries.
-- **A destination's own version of a route's message** ("Change just for …"):
-  its own title, message, fields and Slack or Teams layout or code; the shared
-  message no longer reaches it until "Use the shared message again".
-- **Settings › Webhooks and alerts**: Jamf webhooks (on/off, keys, Jamf Cloud's
-  addresses), Event log (filters, each event with what Jamf Pro sent and every
-  message, Send again), Routes and Destinations (Send test). Home lists Jamf
-  messages that failed under Needs attention; device pages show recent Jamf events.
+
+### Added: stored secrets
+- **Encryption key for stored secrets.** MDMLens can encrypt the secrets it
+  keeps in `/data` with a key held outside it (`MDMLENS_SECRET_KEY`, or a
+  root-only file mounted at `/run/secrets/mdmlens_key`). `deploy/secret-key.sh`
+  makes the key and mounts it; the log shows its fingerprint at start-up.
+  Destinations' secrets (webhook addresses, tokens, passwords) are sealed with
+  it too.
+- **Stored secrets are encrypted** when that key is set up: the Jamf client
+  secret, SMTP password and webhook address in `config.json`. Secrets saved by an
+  earlier version are encrypted at the first start with the key. A secret that
+  cannot be decrypted (the key is missing or different) is kept as it is and
+  reported in the log, never thrown away.
+- **Consistent backups**: a snapshot command (`lib/relay/snapshot.js`), which
+  the deploy helper now uses, copies `relay.db` safely while MDMLens runs; and a
+  log line when the server is kept busy for more than a quarter of a second.
 
 ### Changed
 - **Compliance device lists** sit right under the figures and can be narrowed:
