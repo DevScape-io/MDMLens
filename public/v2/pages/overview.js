@@ -344,7 +344,8 @@ async function render(ctx) {
   return h('div', { class: 'stack overview' },
     banners,
     cards,
-    desktop ? h('div', { class: 'grid-2' }, attn, bySite()) : [attn, bySite()],
+    // Each on its own row: their heights follow the data (alerts, sites), so side by side one always leaves a gap.
+    attn, bySite(),
     trends(),
     phone ? [mac, ios] : h('div', { class: 'grid-2' }, mac, ios),
     roles());
