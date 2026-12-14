@@ -63,6 +63,9 @@ All notable changes to MDMLens are listed here. Versions follow
 - **The route preview shows each destination** the route sends to, with notes on
   what will differ there (and a "to check" mark when something won't come out as
   written), in place of the Slack / Teams / others tabs.
+- **A destination's own version of a route's message** ("Change just for …"):
+  its own title, message, fields and Slack or Teams layout or code; the shared
+  message no longer reaches it until "Use the shared message again".
 - **Settings › Webhooks and alerts**: Jamf webhooks (on/off, keys, Jamf Cloud's
   addresses), Event log (filters, each event with what Jamf Pro sent and every
   message, Send again), Routes and Destinations (Send test). Home lists Jamf

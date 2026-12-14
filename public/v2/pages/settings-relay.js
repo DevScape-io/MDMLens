@@ -32,6 +32,7 @@ const CSS = `
 .mdm .rl-pd-name { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
 .mdm .rl-pd-notes { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; color: var(--text-2); display: flex; flex-direction: column; gap: 2px; }
 .mdm .rl-pd-warn { color: var(--warn); }
+.mdm .rl-own { display: flex; flex-direction: column; gap: 10px; }
 .mdm .rl-fmt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px; border: var(--bw) solid var(--border); border-bottom: 0; border-radius: 8px 8px 0 0; background: var(--surface-2, transparent); }
 .mdm .rl-fmt + .field { border-top-left-radius: 0; border-top-right-radius: 0; }
 .mdm .rl-fmt .btn { min-width: 32px; height: 32px; padding: 0 8px; }
@@ -587,6 +588,8 @@ function routeEditor(S, v, dv, route) {
   const layout = JSON.parse(JSON.stringify(spec.layout || rv.layout));
   let mode = spec.code ? 'code' : 'builder', lastPreview = null;
   const chosen = new Set(route ? route.destinationIds : []);
+  spec.versions = spec.versions && typeof spec.versions === 'object' ? spec.versions : {};
+  let editing = null;   // null: the shared message; else the id (a string) of the destination whose own version is open
   const name = field({ label: 'Name', value: route ? route.name : '', maxlength: 80, placeholder: 'For example: Failed policies', disabled: ro, touch });
   const err = h('div', { class: 'admin-slot' });
   let lastFocus = null;
@@ -648,7 +651,7 @@ function routeEditor(S, v, dv, route) {
       h('span', { class: 'mono' }, '{{ device.name }}'), ', ', h('span', { class: 'mono' }, '{% if device.site %}…{% endif %}'), '. Leave both empty for the standard message.') });
   bodyF.input.value = spec.body || '';
   // ── Formatting: written as **bold**, _italic_ and [words](url) (public/shared/markup.js) ──
-  const bodyChanged = () => { spec.body = bodyF.input.value; later(); };
+  const bodyChanged = () => { stash(); later(); };
   const put = (el, s, e, text) => {           // through the editor, so Undo works; setRangeText where it can't
     el.focus(); el.setSelectionRange(s, e);
     if (!document.execCommand || !document.execCommand('insertText', false, text)) el.setRangeText(text, s, e, 'end');
@@ -693,13 +696,13 @@ function routeEditor(S, v, dv, route) {
   }
   for (const f of [titleF, bodyF]) {
     f.input.addEventListener('focus', () => { lastFocus = f.input; });
-    f.input.addEventListener('input', () => { spec.title = titleF.input.value; spec.body = bodyF.input.value; clearTimeout(f.t); f.t = setTimeout(preview, 500); });
+    f.input.addEventListener('input', () => { stash(); clearTimeout(f.t); f.t = setTimeout(preview, 500); });
   }
   const insert = t => {
     const el = lastFocus || bodyF.input, s = el.selectionStart ?? el.value.length, e = el.selectionEnd ?? el.value.length, add = `{{ ${t} }}`;
     el.value = el.value.slice(0, s) + add + el.value.slice(e);
     el.focus(); el.selectionStart = el.selectionEnd = s + add.length;
-    spec.title = titleF.input.value; spec.body = bodyF.input.value; preview();
+    stash(); preview();
   };
   const inserts = ro ? null : h('details', h('summary', { class: 'link' }, 'Insert a field'),
     h('div', { class: 'rl-chips', style: 'margin-top: 8px' }, v.templateFields.filter(x => x !== 'jamf').map(t => h('button', { type: 'button', class: 'pill', onmousedown: e => e.preventDefault(), onclick: () => insert(t) }, t)),
@@ -749,25 +752,91 @@ function routeEditor(S, v, dv, route) {
         '; for a collected message ', h('span', { class: 'mono' }, 'collected'), ', ', h('span', { class: 'mono' }, 'count'), ' and ', h('span', { class: 'mono' }, 'events'),
         '. Put values in with ', h('span', { class: 'mono' }, '{{ title | json }}'), ', or inside a string with ', h('span', { class: 'mono' }, 'json_text'),
         '; ', h('span', { class: 'mono' }, 'slack_escape'), " escapes text for Slack. It's checked with a sample event when you save; if it fails when sending, the builder's layout goes instead."),
-      slackCode.el, teamsCode.el, fieldsPart]);
+      editKind() !== 'teams' ? slackCode.el : null, editKind() !== 'slack' ? teamsCode.el : null, fieldsPart]);
   }
   drawFacts(); drawRich();
-  const richCard = h('div', { class: 'rl-rich' },
-    h('div', { class: 'rl-rich-h' }, h('div', h('h3', { class: 'h3' }, 'Slack and Teams'),
-      h('div', { class: 'label' }, 'Block Kit for Slack, an Adaptive Card for Teams.')), modeBox),
-    richBody);
+  const richTitle = h('h3', { class: 'h3' }, 'Slack and Teams'), richSub = h('div', { class: 'label' }, 'Block Kit for Slack, an Adaptive Card for Teams.');
+  const richCard = h('div', { class: 'rl-rich' }, h('div', { class: 'rl-rich-h' }, h('div', richTitle, richSub), modeBox), richBody);
   // The Slack and Teams layout matters only when the route sends to one of them (or nowhere yet).
   const showRich = () => {
+    if (editing !== null) { richCard.hidden = !editKind(); return; }
     const types = [...chosen].map(id => dv.destinations.find(d => d.id === id)?.type);
     richCard.hidden = chosen.size > 0 && !types.some(t => t === 'slack' || t === 'teams') && !spec.code;
   };
   showRich();
 
+  // ── A destination's own version of the message ──
+  // The fields above edit one of: the shared message (spec) or spec.versions[id].
+  const destOf = id => dv.destinations.find(d => d.id === Number(id));
+  const destWords = id => { const d = destOf(id); return d ? `${d.typeLabel} · ${d.name}` : 'A removed destination'; };
+  function editKind() { const t = editing === null ? null : destOf(editing)?.type; return t === 'slack' || t === 'teams' ? t : null; }
+  const clone = x => JSON.parse(JSON.stringify(x));
+  function stash() {
+    const t = { title: titleF.input.value, body: bodyF.input.value, layout: clone(layout),
+      code: mode === 'code' ? { slack: slackCode.input.value, teams: teamsCode.input.value } : null };
+    if (editing === null) Object.assign(spec, t); else spec.versions[editing] = t;
+  }
+  function load(t) {
+    titleF.input.value = t.title || ''; bodyF.input.value = t.body || '';
+    const l = t.layout || rv.layout;
+    layout.facts = [...(l.facts || [])]; layout.buttons = l.buttons !== false; layout.footer = l.footer !== false;
+    btnCheck.input.checked = layout.buttons; footCheck.input.checked = layout.footer;
+    slackCode.input.value = t.code?.slack || ''; teamsCode.input.value = t.code?.teams || '';
+    mode = t.code ? 'code' : 'builder';
+    drawFacts(); drawRich(); showRich(); drawEditing();
+  }
+  const sharedCopy = () => ({ title: spec.title, body: spec.body, layout: clone(spec.layout || rv.layout), code: spec.code ? { ...spec.code } : null });
+  function openVersion(id) {           // null: back to the shared message
+    stash();
+    editing = id === null ? null : String(id);
+    load(editing === null ? spec : spec.versions[editing]);
+    later();
+    editBar.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  function makeVersion(id) {
+    stash();
+    spec.versions[String(id)] = sharedCopy();
+    openVersion(id);
+  }
+  async function dropVersion(id) {
+    if (!await confirmDialog({ title: `Use the shared message for ${destWords(id)}?`, confirm: 'Use the shared message', text: 'Its own version is deleted.' })) return;
+    if (editing === String(id)) { editing = null; load(spec); }
+    delete spec.versions[String(id)];
+    drawEditing(); later();
+  }
+  async function copyShared(id) {
+    if (!await confirmDialog({ title: 'Copy the shared message into it?', confirm: 'Copy', text: 'Its own version is replaced by the shared message, and stays separate from it.' })) return;
+    spec.versions[String(id)] = sharedCopy();
+    if (editing === String(id)) load(spec.versions[editing]);
+    later();
+  }
+  const editBar = h('div', { class: 'stack', style: '--gap: 8px' });
+  function drawEditing() {
+    const own = Object.keys(spec.versions).filter(id => chosen.has(Number(id)));
+    if (editing !== null && !chosen.has(Number(editing))) { editing = null; load(spec); return; }
+    richTitle.textContent = editKind() ? `${destOf(editing).typeLabel} layout` : 'Slack and Teams';
+    richSub.textContent = editKind() === 'slack' ? `For ${destOf(editing).name} only: Block Kit.` : editKind() === 'teams' ? `For ${destOf(editing).name} only: an Adaptive Card.` : 'Block Kit for Slack, an Adaptive Card for Teams.';
+    if (!own.length && editing === null) return setChildren(editBar);
+    setChildren(editBar,
+      h('div', { class: 'rl-chips', role: 'group', 'aria-label': 'Which message you are editing' },
+        h('span', { class: 'label', style: 'align-self: center' }, 'Editing'),
+        [null, ...own].map(id => h('button', { type: 'button', class: ['pill', touch && 'pill-touch'], 'aria-pressed': String(editing === id), dataset: { version: id ?? 'shared' },
+          onclick: () => { if (editing !== id) openVersion(id); } }, id === null ? 'Shared message' : `${destWords(id)} (own)`))),
+      editing === null
+        ? h('div', { class: 'field-help' }, `Shared by every destination except ${own.map(destWords).join(', ')}, which ${own.length === 1 ? 'has its' : 'have their'} own.`)
+        : h('div', { class: 'banner banner-info rl-own', role: 'status' },
+          h('div', h('b', destWords(editing)), ' has its own version of this message. Changes to the shared message no longer reach it.'),
+          ro ? null : h('div', { class: 'admin-inline' },
+            h('button', { type: 'button', class: 'btn', onclick: () => copyShared(editing) }, 'Copy the shared message into it'),
+            h('button', { type: 'button', class: 'btn', onclick: () => dropVersion(editing) }, 'Use the shared message again'))));
+  }
+  drawEditing();
+
   // ── 3 Send to ──
   const destBox = h('div', { class: 'stack', style: '--gap: 4px' },
     dv.destinations.length ? dv.destinations.map(d => checkbox(h('span', `${d.typeLabel} · ${d.name}`, h('span', { class: 'label' }, ` ${d.where}`),
       !d.enabled ? h('span', { class: 'label' }, ' · paused') : d.health?.last?.status === 'failed' ? [' ', chip('Failing', 'bad')] : null),
-    { checked: chosen.has(d.id), disabled: ro, onchange: e => { if (e.target.checked) chosen.add(d.id); else chosen.delete(d.id); showRich(); later(); } }).el)
+    { checked: chosen.has(d.id), disabled: ro, onchange: e => { if (e.target.checked) chosen.add(d.id); else chosen.delete(d.id); drawEditing(); showRich(); later(); } }).el)
       : h('div', { class: 'sub' }, 'No destinations yet. ', h('a', { class: 'link', href: sectionHref('destinations') }, 'Add one'), ' first.'));
   const imp = field({ label: 'Importance', tag: 'select', disabled: ro, touch, help: 'High: ntfy rings, Slack adds @here, Teams outlines the card in red.',
     children: [['normal', 'Normal'], ['high', 'High']].map(([k, t]) => h('option', { value: k, selected: spec.importance === k }, t)) });
@@ -835,13 +904,17 @@ function routeEditor(S, v, dv, route) {
         : null;
       return h('details', { class: 'rl-pd', open: i < 3 || warns > 0 },
         h('summary', h('span', { class: 'rl-pd-name' }, d.example ? d.typeLabel : `${d.typeLabel} · ${d.name}`),
-          warns ? chip(`${warns} to check`, 'warn') : chip('Looks right', 'ok')),
+          d.own ? chip('Own version', '') : null, warns ? chip(`${warns} to check`, 'warn') : chip('Looks right', 'ok')),
         h('div', { class: 'stack', style: '--gap: 8px' },
-          destView(d, r.message),
+          destView(d, d.message || r.message),
           d.notes.length ? h('ul', { class: 'rl-pd-notes' }, d.notes.map(n => h('li', { class: n.level === 'warn' ? 'rl-pd-warn' : null }, n.level === 'warn' ? h('b', 'Check: ') : null, n.text))) : null,
           json ? h('details', h('summary', { class: 'link' }, d.type === 'slack' || d.type === 'teams' ? 'The JSON sent' : 'What is sent'),
             h('div', { class: 'stack', style: '--gap: 8px; margin-top: 8px' }, h('pre', { class: 'rl-pre' }, json),
-              h('div', { class: 'admin-inline' }, copyButton(json, null, 'Copy JSON'), builder))) : null));
+              h('div', { class: 'admin-inline' }, copyButton(json, null, 'Copy JSON'), builder))) : null,
+          ro || d.example ? null : d.own
+            ? (editing === String(d.id) ? h('div', { class: 'label' }, 'Its own version is open in the editor.')
+              : h('div', h('button', { type: 'button', class: 'link link-btn', onclick: () => openVersion(d.id) }, 'Edit its own version')))
+            : h('div', h('button', { type: 'button', class: 'link link-btn', dataset: { own: d.id }, onclick: () => makeVersion(d.id) }, `Change just for ${d.name}`))));
     });
     setChildren(previewBox,
       h('div', { class: 'label' }, `Preview with the event from ${whenText(r.event.receivedAt)} (${label(r.event.type)}${r.event.subject ? `, ${r.event.subject}` : ''}). Close to what each shows, not exact.`),
@@ -851,8 +924,8 @@ function routeEditor(S, v, dv, route) {
   function readSpec() {
     const count = Number(limCount.value);
     const collect = Number(collectMin.value);
-    return { ...spec, title: titleF.input.value, body: bodyF.input.value, layout: { ...layout },
-      code: mode === 'code' ? { slack: slackCode.input.value, teams: teamsCode.input.value } : null,
+    stash();
+    return { ...spec, layout: spec.layout ? { ...spec.layout } : null, versions: spec.versions,
       limit: count ? { count, minutes: Number(limMin.value) || 10, per: limPer.value } : null,
       quiet: quietFrom.value || quietTo.value ? { from: quietFrom.value, to: quietTo.value } : null, collect: collect ? { minutes: collect } : null };
   }
@@ -909,8 +982,8 @@ function routeEditor(S, v, dv, route) {
       ro ? null : h('div', h('button', { type: 'button', class: 'btn', onclick: () => { spec.conditions.push({ field: 'outcome', op: 'is', value: 'failure' }); drawConds(); preview(); } }, 'Add condition')),
       matchCount),
     step(2, 'Message', h('div', { class: 'rl-split' },
-      h('div', { class: 'stack', style: '--gap: 12px' }, titleF.el, bodyF.el, inserts,
-        ro ? null : h('div', h('button', { type: 'button', class: 'link link-btn', onclick: () => { titleF.input.value = ''; bodyF.input.value = ''; spec.title = ''; spec.body = ''; preview(); } }, 'Use the standard message'))),
+      h('div', { class: 'stack', style: '--gap: 12px' }, editBar, titleF.el, bodyF.el, inserts,
+        ro ? null : h('div', h('button', { type: 'button', class: 'link link-btn', onclick: () => { titleF.input.value = ''; bodyF.input.value = ''; stash(); preview(); } }, 'Use the standard message'))),
       h('div', { class: 'stack', style: '--gap: 8px' }, h('div', { class: 'field-label' }, 'Preview'), previewBox)), richCard),
     step(3, 'Send to', destBox, h('div', { class: 'admin-pair' }, imp.el, limit), h('div', { class: 'admin-pair' }, quietBox, collectBox)),
     route ? h('div', { class: 'rl-step' }, ro ? null : h('div', h('button', { type: 'button', class: 'btn btn-danger', onclick: remove }, 'Remove route')),

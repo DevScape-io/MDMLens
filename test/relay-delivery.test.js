@@ -527,3 +527,34 @@ describe('Preview: what each destination gets, and how it differs', () => {
     assert.deepEqual(dests.preview({ type: 'email', settings: {} }, plain).notes, []);
   });
 });
+
+describe("A destination's own version of the message", () => {
+  test('routing: the destination with its own version gets it; the others get the shared message', async () => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    const a = st.saveDestination({ name: 'A', type: 'http', settings: {}, secrets: 'x' });
+    const b = st.saveDestination({ name: 'B', type: 'teams', settings: {}, secrets: 'x' });
+    const c = st.saveDestination({ name: 'C', type: 'http', settings: {}, secrets: 'x' });
+    const spec = router.cleanSpec({ events: ['ComputerPolicyFinished'], title: 'Shared: {{ device.name }}', body: 'shared body',
+      versions: { [b]: { title: 'Teams: {{ device.name }}', body: '**own** body', layout: { facts: ['device.site'], buttons: false, footer: false } } } });
+    assert.deepEqual(router.specFor(spec, a), spec);
+    assert.equal(router.specFor(spec, b).title, 'Teams: {{ device.name }}');
+    st.saveRoute({ name: 'R', spec, destinationIds: [a, b, c] });
+    const e = event(st);
+    await router.routeEvent(e, { store: st, settings, now: () => T0 });
+    const got = Object.fromEntries(st.deliveriesFor(e.id).map(d => [d.destinationId, JSON.parse(d.body)]));
+    assert.equal(got[a].title, 'Shared: Lab Mac');
+    assert.equal(got[c].title, 'Shared: Lab Mac');
+    assert.equal(got[b].title, 'Teams: Lab Mac');
+    assert.equal(got[b].body, '**own** body');
+    assert.deepEqual(got[b].rich.facts.map(f => f.label), ['Site']);
+    assert.equal(got[b].rich.buttons, false);
+  });
+
+  test('checked like the shared message, and at most 50', () => {
+    assert.throws(() => router.cleanSpec({ events: ['ComputerPolicyFinished'], versions: { 1: { title: '{% if %}' } } }), /own title has a problem/);
+    assert.throws(() => router.cleanSpec({ events: ['ComputerPolicyFinished'], versions: { 1: { code: { teams: '{"type":' } } } }), /Teams/);
+    const many = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [i + 1, { title: 'x' }]));
+    assert.throws(() => router.cleanSpec({ events: ['ComputerPolicyFinished'], versions: many }), /At most 50/);
+    assert.deepEqual(router.cleanSpec({ events: ['ComputerPolicyFinished'], versions: { abc: { title: 'x' } } }).versions, {});
+  });
+});

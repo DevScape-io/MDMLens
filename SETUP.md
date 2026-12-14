@@ -905,6 +905,16 @@ It is tried on a sample message when saved, and refused if it isn't valid JSON.
    message in the incident's details, or a message too long for Discord or
    Pushover. The Slack and Teams layout card shows only when the route sends to
    one of them.
+
+   **A destination's own version.** Every destination gets the shared message
+   unless you press **Change just for …** on its preview: it then gets its own
+   title, message, fields and (for Slack or Teams) its own layout or JSON code,
+   starting as a copy of the shared one. **Editing** switches between the shared
+   message and each own version. Changes to the shared message no longer reach
+   it; **Copy the shared message into it** starts it again from the shared one,
+   and **Use the shared message again** deletes it. An own version is dropped
+   when the route stops sending to that destination. Send a test sends each
+   destination its own version.
    Fields: `event.label`, `event.time`, `device.name`, `device.site`,
    `device.model`, `device.os`, `device.compliance`, `device.link`,
    `device.jamf_link`, `policy.id`, `group.name`, `patch.title` and more (Insert a

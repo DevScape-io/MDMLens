@@ -3775,6 +3775,8 @@ function relayRouteInput(req, res) {
   const known = new Set(relayStore().listDestinations().map(d => d.id));
   const destinationIds = [...new Set((Array.isArray(b.destinationIds) ? b.destinationIds : []).map(Number))];
   if (destinationIds.some(id => !known.has(id))) { res.status(400).json({ error: 'A chosen destination no longer exists.' }); return null; }
+  // Own versions are kept only for destinations the route still sends to.
+  spec.versions = Object.fromEntries(Object.entries(spec.versions || {}).filter(([id]) => destinationIds.includes(Number(id))));
   return { name, enabled: b.enabled !== false, spec, destinationIds };
 }
 const relayNeedsOn = (req, res, next) => (relayDbThere() ? next() : res.status(409).json({ error: 'Turn on receiving Jamf webhooks first (Settings › Jamf webhooks).' }));
@@ -3848,8 +3850,13 @@ app.post('/api/admin/relay/routes/preview', requireCan('configure'), relayNeedsO
   const dl = require('./lib/relay/destinations');
   const ids = Array.isArray(b.destinationIds) ? b.destinationIds.map(Number) : [];
   const picked = st.listDestinations().filter(d => ids.includes(d.id));
-  const shownDests = (picked.length ? picked : ['slack', 'teams', 'email'].map(type => ({ id: null, type, name: '', settings: {}, example: true })))
-    .map(d => ({ id: d.id, type: d.type, typeLabel: dl.TYPES[d.type]?.label || d.type, name: d.name, example: !!d.example, ...dl.preview(d, msg) }));
+  const shownDests = [];
+  for (const d of picked.length ? picked : ['slack', 'teams', 'email'].map(type => ({ id: null, type, name: '', settings: {}, example: true }))) {
+    const own = d.id !== null && !!spec.versions?.[String(d.id)];
+    const m = own ? await relayRouter().message(relayRouter().specFor(spec, d.id), e, relayMessageSettings()) : msg;
+    const { vars: _v, code: _c, tz: _t, ...seen } = m;
+    shownDests.push({ id: d.id, type: d.type, typeLabel: dl.TYPES[d.type]?.label || d.type, name: d.name, example: !!d.example, own, message: seen, ...dl.preview(d, m) });
+  }
   const { vars, code, tz, ...shown } = msg;
   res.json({ matches7d: hits.length, scanned: recent.length, sample: hits.slice(0, 5).map(x => ({ publicId: x.publicId, type: x.type, subject: x.subject, receivedAt: x.receivedAt })),
     event: { publicId: e.publicId, type: e.type, subject: e.subject, receivedAt: e.receivedAt, matches: relayRouter().matches(spec, e) }, message: shown, formats, destinations: shownDests });
@@ -3860,12 +3867,12 @@ app.post('/api/admin/relay/routes/:id/test', requireCan('configure'), relayNeeds
   const r = relayStore().getRoute(req.params.id);
   if (!r) return res.status(404).json({ error: 'That route no longer exists.' });
   const e = relayStore().listEvents({ limit: 500 }).rows.find(x => relayRouter().matches(r.spec, x)) || relaySampleEvent(r.spec.events[0]);
-  const msg = await relayRouter().message(r.spec, e, relayMessageSettings());
-  msg.title = `Test: ${msg.title}`;
   const results = [];
   for (const id of r.destinationIds) {
     const d = relayStore().getDestination(id);
     if (!d) continue;
+    const msg = await relayRouter().message(relayRouter().specFor(r.spec, id), e, relayMessageSettings());   // its own version, if it has one
+    msg.title = `Test: ${msg.title}`;
     results.push({ destinationId: id, name: d.name, ...(await relayTrySend(d, msg)) });
   }
   logAccess(req, 'changed', `Sent a test message for the route "${r.name}"`);

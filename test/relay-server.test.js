@@ -212,6 +212,15 @@ describe('server: routes and destinations', () => {
       spec: { events: ['ComputerPolicyFinished'], conditions: [{ field: 'outcome', op: 'is', value: 'failure' }], title: 'Failed on {{ device.name }}' } });
     assert.equal(route.status, 200, route.text);
     assert.equal(route.json.routes.length, 1);
+    // A destination's own version is kept only while the route sends to that destination.
+    const own = await api(server, 'PUT', `/api/admin/relay/routes/${route.json.routes[0].id}`, { name: 'Failed policies', destinationIds: [destId],
+      spec: { events: ['ComputerPolicyFinished'], conditions: [{ field: 'outcome', op: 'is', value: 'failure' }], title: 'Failed on {{ device.name }}',
+        versions: { [destId]: { title: 'Desk: {{ device.name }}', body: '' }, 999: { title: 'gone' } } } });
+    assert.equal(own.status, 200, own.text);
+    assert.deepEqual(Object.keys(own.json.routes[0].spec.versions), [String(destId)]);
+    const back = await api(server, 'PUT', `/api/admin/relay/routes/${route.json.routes[0].id}`, { name: 'Failed policies', destinationIds: [destId],
+      spec: { events: ['ComputerPolicyFinished'], conditions: [{ field: 'outcome', op: 'is', value: 'failure' }], title: 'Failed on {{ device.name }}' } });
+    assert.deepEqual(back.json.routes[0].spec.versions, {});
 
     const { key } = (await api(server, 'POST', '/api/admin/relay/keys')).json;
     const before = got.length;
