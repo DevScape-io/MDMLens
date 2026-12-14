@@ -591,6 +591,14 @@ or Gatekeeper off, and devices low on space (under 20 GB free on a Mac, 5 GB on
 an iPhone or iPad, where an OS update may not fit). The settings count only
 Macs that report them; the Jamf Pro API role already reads them.
 
+**Where the alerts are.** Home shows how many are critical and how many are
+warnings, and the three most urgent; **See all** opens **Needs attention**, a
+page of its own under Home in the menu, with the number of open alerts not yet
+acknowledged beside it. Its tiles (Security, Compliance, Management, Apps and
+storage, Jamf Pro, and Jamf webhooks when messages failed) narrow the list to
+one area; Open, Critical, Warnings, Acknowledged and Dismissed or off pick
+which alerts. Each alert keeps its menu: acknowledge, dismiss, turn off.
+
 **Leaving out devices not seen for a while.** Settings › Organization ›
 **Needs attention counts devices seen in the last … days** (empty: every
 device). With 30, a device whose last check-in or inventory update is 30 or

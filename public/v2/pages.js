@@ -48,6 +48,8 @@ export function rememberDevices(kind) {
 export const ROUTES = [
   // ── ONE LINE PER PAGE ─────────────────────────────────────────────────────
   { path: '',               title: 'Home',                page: () => import('./pages/overview.js'), refresh: true, nav: { group: 'main', icon: 'overview', tab: 'Home' } },
+  // Every Needs attention alert; Home shows the three most urgent. No phone tab: it is in the profile menu there, and Home links to it.
+  { path: 'attention',      title: 'Needs attention',     page: () => import('./pages/attention.js'), refresh: true, allow: can => can('seeAlerts'), nav: { group: 'main', icon: 'attention' } },
   // The stats dashboard is a way of showing Home (its button is on Home); it is the home page only for an account that sees no devices.
   { path: 'dashboard',      title: 'Dashboard',           page: () => import('./pages/dashboard.js'), devices: false, allow: can => can('viewDashboard'), section: () => (can('viewDevices') ? '' : 'dashboard'), nav: { group: 'main', icon: 'dashboard', tab: 'Dashboard', show: () => !can('viewDevices') } },
   // Devices: Computers and Mobile devices are one section with a switch between them.

@@ -6,6 +6,13 @@ All notable changes to MDMLens are listed here. Versions follow
 ## Unreleased
 
 ### Added
+- **Needs attention has a page of its own** (`#/attention`), under Home in the
+  menu with the number of open alerts beside it: a tile per area (Security,
+  Compliance, Management, Apps and storage, Jamf Pro) narrows the list, pills
+  pick open, critical, warnings, acknowledged or dismissed, and the alerts are
+  grouped by area with their actions. Home keeps a short card: how many are
+  critical and how many are warnings, the three most urgent, and **See all**,
+  so a long list no longer stretches the page.
 - **Needs attention can leave out devices not seen for a while**: Settings ›
   Organization › "Needs attention counts devices seen in the last … days"
   (empty, the default, counts every device). The alerts, their notices and

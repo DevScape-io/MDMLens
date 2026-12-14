@@ -75,7 +75,8 @@ setting there.
 
 | Area | What you get |
 |---|---|
-| **Overview** | Device counts, share on your target OS (overall and among hardware that can run it), *Needs attention* alerts, a comparison by site, trends over 30 days to a year, OS versions in use |
+| **Overview** | Device counts, share on your target OS (overall and among hardware that can run it), the most urgent *Needs attention* alerts, a comparison by site, trends over 30 days to a year, OS versions in use |
+| **Needs attention** | Every alert on a page of its own, with a count beside it in the menu: a tile per area (Security, Compliance, Management, Apps and storage, Jamf Pro), open, critical, warnings, acknowledged or dismissed, and each alert's actions |
 | **Security updates** | Which devices are missing an Apple security update, and the actively exploited flaws those updates fix, from the community feed [SOFA](https://sofa.macadmins.io). Devices on an OS Apple no longer patches. How many days each security release took to reach 90% of devices, by site |
 | **Mac security settings** | Firewall, System Integrity Protection, Gatekeeper, XProtect version and Recovery Lock across the fleet, with alerts and list filters |
 | **Stats dashboard** | A tile layout of fleet figures with no device names. Fit for leadership, a wall screen or a share link |

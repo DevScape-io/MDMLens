@@ -29,6 +29,7 @@ const follow = r => (r.nav && r.nav.href ? e => { if (e.button === 0 && !e.metaK
 export function mountShell(root, { onSignOut }) {
   const offs = [];
   let current = null;
+  let attnCount = 0;      // open Needs attention alerts, beside it in the menu
   let header = { title: '', sub: '', refresh: false, actions: null };
   let siteKeys = null;     // null until the fleet has loaded
 
@@ -50,7 +51,9 @@ export function mountShell(root, { onSignOut }) {
     // The sidebar marks the page itself; the rail and the tabs, which have no Insights sub-list, mark Insights for any of its pages.
     const cur = r => (sectionOf(r) === current ? 'page' : null);
     const curSection = r => (sectionOf(r) === current || (r.path === 'insights' && inInsights) ? 'page' : null);
-    const item = r => h('a', { class: 'nav-item', href: hrefOf(r), 'aria-current': cur(r), onclick: follow(r) }, icon(r.nav.icon), labelOf(r));
+    // Needs attention carries the number of open alerts not yet acknowledged.
+    const badge = r => (r.path === 'attention' && attnCount ? h('span', { class: 'nav-badge', 'aria-label': `${attnCount} open` }, attnCount > 99 ? '99+' : String(attnCount)) : null);
+    const item = r => h('a', { class: 'nav-item', href: hrefOf(r), 'aria-current': cur(r), onclick: follow(r) }, icon(r.nav.icon), labelOf(r), badge(r));
     const sub = r => h('a', { class: 'nav-item nav-sub', href: hrefOf(r), 'aria-current': cur(r) }, labelOf(r));
     const sideItem = r => (r.path === 'insights'
       ? h('div', { class: ['nav-group', inInsights && 'nav-group-open'] }, item(r), insights.length ? h('div', { class: 'nav-subs', role: 'group', 'aria-label': 'Insights' }, insights.map(sub)) : null)
@@ -62,7 +65,8 @@ export function mountShell(root, { onSignOut }) {
       h('div', { class: 'nav-list' }, main.map(sideItem)),
       h('div', { class: 'side-foot' }, h('hr', { class: 'divider', style: 'margin: 0 8px 8px' }), admin.map(item),
         h('button', { type: 'button', class: 'nav-item side-slim', onclick: () => setPrefs({ fullMenu: false }) }, icon('chevronLeft'), 'Icons only in Settings'), sideStatus));
-    const railItem = r => h('a', { class: 'rail-item', href: hrefOf(r), 'aria-current': curSection(r), 'aria-label': labelOf(r), title: labelOf(r), onclick: follow(r) }, icon(r.nav.icon, 20));
+    const railItem = r => h('a', { class: 'rail-item', href: hrefOf(r), 'aria-current': curSection(r), 'aria-label': badge(r) ? `${labelOf(r)}, ${attnCount} open` : labelOf(r), title: labelOf(r), onclick: follow(r) },
+      icon(r.nav.icon, 20), badge(r) ? h('span', { class: 'rail-badge', 'aria-hidden': 'true' }, attnCount > 99 ? '99+' : String(attnCount)) : null);
     setChildren(rail,
       h('a', { class: 'rail-logo', href: homeHash(can), 'aria-label': homeLabel() }, h('img', { src: '/brand/mdmlens-badge-cobalt.svg', alt: '', width: 40, height: 17 })),
       searchBtn('rail-item rail-search'),
@@ -198,6 +202,15 @@ export function mountShell(root, { onSignOut }) {
     drawStatus();
   }
 
+  // Worked out the way the Needs attention page does (attention-common.js), loaded only for accounts that see alerts.
+  let counting = 0;
+  async function countAttention() {
+    const mine = ++counting;
+    let n = 0;
+    try { if (settings.configured() && can('seeAlerts') && can('viewDevices')) n = await (await import('./pages/attention-common.js')).openCount(); } catch { n = attnCount; }
+    if (mine === counting && n !== attnCount) { attnCount = n; drawNav(); }
+  }
+
   async function loadSiteList() {
     if (!settings.configured()) { siteKeys = []; drawSites(); return; }
     try {
@@ -214,17 +227,19 @@ export function mountShell(root, { onSignOut }) {
     h('a', { class: 'skip-link', href: '#main', onclick: e => { e.preventDefault(); h1.focus(); } }, 'Skip to content'),
     side, rail, h('div', { class: 'col' }, topbar, main, tabs));
   setChildren(root, app);
-  drawNav(); drawSites(); drawHeader(); loadSiteList();
+  drawNav(); drawSites(); drawHeader(); loadSiteList(); countAttention();
   // Settings, on a desktop, gives the room to its own menu: the app menu shrinks to icons there unless the full one is asked for.
   const slim = () => { app.classList.toggle('app-settings', current === 'settings'); app.classList.toggle('app-slim', current === 'settings' && !state.prefs.fullMenu); };
   slim();
   offs.push(on('prefs', slim));
 
   offs.push(on('site', () => { drawSites(); }));
-  offs.push(on('status', () => { drawNav(); drawSites(); drawStatus(); topSearch.hidden = !canSearch(); }));
+  offs.push(on('status', () => { drawNav(); drawSites(); drawStatus(); topSearch.hidden = !canSearch(); countAttention(); }));
   document.addEventListener('keydown', searchShortcut);
   offs.push(() => document.removeEventListener('keydown', searchShortcut));
-  offs.push(on('data', () => { loadSiteList(); }));
+  offs.push(on('data', () => { loadSiteList(); countAttention(); }));
+  offs.push(on('alerts', () => countAttention()));
+  offs.push(on('site', () => countAttention()));
   offs.push(on('refreshing', drawStatus));
   offs.push(on('refresh-progress', drawStatus));
   const tick = setInterval(drawStatus, 30000);

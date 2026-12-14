@@ -1083,6 +1083,15 @@ function osUpdateProgress(devices, plans, L, mac) {
    Each alert: id (fixed, decisions are remembered by it), n (how many devices),
    tone 'bad' | 'warn', noun, title, name, kind, note and `list`, where its
    devices are listed: { page, id?, query? }. Alerts with n = 0 are included. */
+// The areas Needs attention groups its alerts into, in the order they are shown.
+const ATTENTION_AREAS = ['Security', 'Compliance', 'Management', 'Apps and storage', 'Jamf Pro'];
+function attentionArea(id) {
+  if (id.startsWith('req:')) return 'Compliance';
+  if (id.startsWith('app:') || id.startsWith('low-disk')) return 'Apps and storage';
+  if (id === 'jamf-services') return 'Jamf Pro';
+  if (/^(exploited|os-ended|sip-off|firewall-off|gatekeeper-off)/.test(id)) return 'Security';
+  return 'Management';
+}
 function attentionAlerts(o) {
   const L = o.targets, stale = o.staleDays, now = o.now;
   const seen = seenLimit(o.seenDays);
@@ -1160,6 +1169,8 @@ function attentionAlerts(o) {
     list.push({ id: `req:${r.id}`, n, tone: 'bad', noun, title: `${count(n, noun)} ${plural(n, 'does', 'do')} not meet “${r.name}”`, name: `${r.name} not met`, kind: `devices not meeting ${r.name}`,
       note: `Compliance requirement · ${s.describe}`, list: { page: 'compliance', id: r.id } });
   });
+  // Each alert's area: the tiles and groups of the Needs attention page.
+  list.forEach(a => { a.area = attentionArea(a.id); });
   // The lists behind the device alerts show the same devices: ?seen= limits them too.
   if (seen) list.forEach(a => { if (a.id !== 'jamf-services') a.list = { ...a.list, query: { ...(a.list.query || {}), seen } }; });
   return list;
@@ -1391,7 +1402,7 @@ if (typeof module !== 'undefined' && module.exports) {
     getMacMajor, getIOSMajor, macOrd, iosOrd, normalizeVersion, compareVersions, versionStats,
     osTarget, fleetTargets, meetsMacTarget, meetsIOSTarget, canMeetTarget, macCanMeetTarget, iosCanMeetTarget, replacementList, macMajorAt, iosMajorAt, POLICY_MODES, isBehind, mobileType, osLabel, tokenState, siteKey, bySite,
     appPlatform, appDevices, isComputer, appScope, scopeNoun, appHit, appApplies, appStats,
-    reqPlatform, reqDevices, reqApplies, reqDescribe, reqKindWord, reqResult, reqStats, checkWords, deviceCompliance, complianceRows, complianceCounts, lastSeen, daysSinceSeen, isStale, seenWithin, seenLimit, parseFleetDate, pctOf, TREND_METRICS, ableTrend, dayCounts, dayVersions, computerKind, fvState, recoveryKeyState, modelYear, ageInfo, ageBasis, ageYears, roleOf, roleStats, attentionAlerts, osUpdateProgress, daysUntil, mdmProfileExpiring, serviceExpiries, EXPIRY_SOON_DAYS, EXPIRY_URGENT_DAYS,
+    reqPlatform, reqDevices, reqApplies, reqDescribe, reqKindWord, reqResult, reqStats, checkWords, deviceCompliance, complianceRows, complianceCounts, lastSeen, daysSinceSeen, isStale, seenWithin, seenLimit, parseFleetDate, pctOf, TREND_METRICS, ableTrend, dayCounts, dayVersions, computerKind, fvState, recoveryKeyState, modelYear, ageInfo, ageBasis, ageYears, roleOf, roleStats, attentionAlerts, ATTENTION_AREAS, osUpdateProgress, daysUntil, mdmProfileExpiring, serviceExpiries, EXPIRY_SOON_DAYS, EXPIRY_URGENT_DAYS,
     sipState, gatekeeperState, firewallState, xprotectBehind, LOW_DISK_GB, freeGb, lowOnSpace,
     setSecurityFeed, securityFeed, exposurePlatform, osExposure, exploitedExposed, osLineEnded, daysMissingUpdate, LINE_ENDED_DAYS,
     PATCH_SPEED_GOAL, PATCH_SPEED_DAYS, releaseDays, releasesOn, patchedFor, patchSpeed, patchSpeedMedian,

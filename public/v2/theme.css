@@ -487,6 +487,36 @@ html, body { margin: 0; }
 .mdm .attn-more { justify-content: space-between; }
 .mdm .attn-more.is-open { background: var(--surface-2); }
 .mdm .attn-clear { flex-direction: column; align-items: flex-start; gap: 4px; padding: 20px; }
+/* Needs attention: Home's short card (counts, three lines) and the page's tiles */
+.mdm .attn-head { flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.mdm .attn-tally { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
+.mdm .attn-all { font-weight: 500; white-space: nowrap; }
+.mdm .attn-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.mdm .attn-dot.bad { background: var(--bad); }
+.mdm .attn-line { color: var(--text); text-decoration: none; padding-top: 11px; padding-bottom: 11px; }
+.mdm .attn-line:hover { background: var(--surface-2); color: var(--text); }
+.mdm .attn-line.is-acked { color: var(--text-3); }
+.mdm .attn-line-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.mdm .attn-line-area { flex: none; }
+.mdm .attn-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.mdm .attn-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; padding: 14px 16px; border-radius: 12px; border: var(--bw) solid var(--border); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.mdm .attn-tile:hover:not(:disabled) { border-color: var(--text-3); }
+.mdm .attn-tile[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); box-shadow: inset 0 0 0 var(--bw) var(--accent); }
+.mdm .attn-tile:disabled { cursor: default; color: var(--text-3); }
+.mdm .attn-tile-n { font-size: 20px; font-weight: 600; }
+.mdm .attn-tile-sub { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
+.mdm .attn-tile:disabled .attn-tile-sub { color: var(--text-3); }
+.mdm .attn-pills { flex-wrap: wrap; }
+.mdm .attn-pill-n { margin-left: 6px; opacity: .7; }
+.mdm .nav-badge { margin-left: auto; min-width: 20px; height: 20px; box-sizing: border-box; padding: 0 6px; border-radius: 999px; background: var(--bad-soft); color: var(--bad); font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
+.mdm .rail-item { position: relative; }
+.mdm .rail-badge { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; box-sizing: border-box; padding: 0 4px; border-radius: 999px; background: var(--bad); color: var(--surface); font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+@media (max-width: 599.98px) {
+  .mdm .attn-line-area { display: none; }
+  .mdm .attn-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .mdm .attn-tile { padding: 12px; }
+  .mdm .attn-tile:disabled { display: none; }
+}
 .mdm .site-item { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border-top: 1px solid var(--border); min-height: 44px; }
 .mdm .site-item.is-here { background: var(--surface-2); }
 .mdm .site-item-top { display: flex; align-items: baseline; gap: 8px; }

@@ -386,6 +386,18 @@ describe('needs attention: the alert list the page shows and the server sends no
     for (const v of [null, 0, '', 4000, 2.5]) assert.equal(list({ seenDays: v }).find(a => a.id === 'bootstrap-token').n, 1, String(v));
     assert.equal(F.seenLimit('30'), 30);
   });
+
+  test('each alert has an area, one of the tiles on the page', () => {
+    const by = Object.fromEntries(list().map(a => [a.id, a.area]));
+    assert.equal(by['exploited-computers'], 'Security');
+    assert.equal(by['firewall-off'], 'Security');
+    assert.equal(by['unmanaged-mobile'], 'Management');
+    assert.equal(by['stale-computers'], 'Management');
+    assert.equal(by['low-disk-computers'], 'Apps and storage');
+    assert.equal(by['app:com.example.forms'], 'Apps and storage');
+    assert.equal(by['jamf-services'], 'Jamf Pro');
+    assert.ok(list().every(a => F.ATTENTION_AREAS.includes(a.area)));
+  });
 });
 
 test('tracked Mac apps are counted on managed Macs', () => {

@@ -1,15 +1,16 @@
 /* Home (the Overview): headline numbers, Needs attention, By site, Trends, OS versions
    and (when the roles feature is on) roles by site.
 
-   Every number comes from shared/fleet.js. The alerts are fleet.attentionAlerts,
-   the same list the server's alert notices use; decisions made about them
-   (/api/alerts, POST /api/admin/alerts) apply to everyone. */
-import { h, chip, bar, emptyState, errorState, actionMenu, dotsIcon, toast, anchor, icon } from '../ui.js';
+   Every number comes from shared/fleet.js. Needs attention shows its counts and
+   the three most urgent alerts; the full list is its own page (attention.js,
+   with attention-common.js shared by both). */
+import { h, chip, bar, emptyState, errorState, icon } from '../ui.js';
 import { fleet } from '../fleet.js';
 import { state, can, setSite } from '../state.js';
-import { loadFleet, loadHistory, loadAlerts, loadServices, setAlerts, settings, scope } from '../data.js';
+import { loadFleet, loadHistory, loadAlerts, loadServices, settings, scope } from '../data.js';
+import { attentionState, alertLine } from './attention-common.js';
 import { api } from '../api.js';
-import { fmt, pct, plural, count, shortDay, relTime } from '../format.js';
+import { fmt, pct, plural, count, shortDay } from '../format.js';
 import { href } from '../pages.js';
 
 const TREND_PERIODS = [[30, '30 days'], [90, '90 days'], [365, '1 year']];
@@ -42,7 +43,7 @@ async function render(ctx) {
     can('readSettings') && can('seeAlerts') ? soft(api.get('/api/admin/relay/summary'), null) : null,
   ]);
   const ui = ctx.keep;
-  if (!ui.trendDays) Object.assign(ui, { trendDays: 90, showHidden: false, alertErr: '', expand: {} });
+  if (!ui.trendDays) Object.assign(ui, { trendDays: 90, expand: {} });
 
   const phone = ctx.bp === 'phone', desktop = ctx.bp === 'desktop';
   const site = state.site, L = f.targets, stale = settings.staleDays();
@@ -80,99 +81,28 @@ async function render(ctx) {
     statCard(macLabel, pct(cLatest, C.length), latestFoot(cLatest, C.length, L.mac.target), null, ableTip('mac-able-tip', cLatest, cAble, C.length, 'computer')),
     statCard(iosLabel, pct(mLatest, M.length), latestFoot(mLatest, M.length, L.ios.target), null, ableTip('ios-able-tip', mLatest, mAble, M.length, 'device')));
 
-  /* ── Needs attention ──────────────────────────────────────────
-     Each alert has a fixed id so a decision about it can be remembered.
-     n = how many devices; href = where its list is. The list itself
-     comes from shared/fleet.js: the server sends notices about the same alerts. */
-  function alertList() {
-    return fleet.attentionAlerts({ computers: C, mobile: M, fleetMobile: f.mobile, fleetComputers: f.computers, targets: L, staleDays: stale, seenDays: settings.attentionSeenDays(), trackedApps: settings.trackedApps(), requirements: settings.requirements(), services: services.checks, fmt })
-      .map(a => ({ ...a, href: a.list.id ? href(a.list.page, a.list.id, a.list.query || {}) : href(a.list.page, a.list.query || {}) }));
-  }
-
-  async function alertAction(a, action, undo) {
-    try {
-      const data = await api.post('/api/admin/alerts', { id: a.id, action, site, count: a.n });
-      setAlerts(data);
-      ui.alertErr = '';
-      const said = { ack: 'Alert acknowledged', dismiss: 'Alert dismissed', disable: 'Alert turned off for everyone', enable: 'Alert turned on', clear: 'Alert reopened' }[action];
-      toast(said, undo ? { action: { label: 'Undo', onClick: () => alertAction(a, undo) } } : {});
-    } catch (err) {
-      if (err.signInRequired) return;
-      ui.alertErr = `That change was not saved: ${err.message}`;
-    }
-    ctx.rerender();
-  }
-
+  /* ── Needs attention: the counts and the three most urgent; the rest on its own page (attention.js) ── */
   function attention() {
-    const all = alertList(), off = new Set(alerts.disabled || []);
-    const act = can('actOnAlerts'), configure = can('configure');
-    const live = [], acked = [], dismissed = [], disabled = [];
-    for (const a of all) {
-      if (off.has(a.id)) { disabled.push(a); continue; }
-      if (!a.n) continue;
-      // A mark holds while the number is no higher than it was when the mark was made.
-      const m = (alerts.marks || {})[`${a.id}|${site}`];
-      a.mark = m && a.n <= m.count ? m : null;
-      (!a.mark ? live : a.mark.status === 'ack' ? acked : dismissed).push(a);
-    }
-    const menuFor = (a, button) => actionMenu(button, {
-      title: a.title, sub: `${a.mark ? 'Acknowledged' : level(a)} · ${a.note}`,
-      items: [
-        { label: `Open the list of ${count(a.n, a.noun, a.nouns)}`, href: a.href },
-        'divider',
-        a.mark ? { label: 'Remove acknowledgement', hint: 'List it as open again', onSelect: () => alertAction(a, 'clear') }
-          : { label: 'Acknowledge', hint: 'Keep it listed, greyed out, until the count rises', onSelect: () => alertAction(a, 'ack', 'clear') },
-        { label: 'Dismiss', hint: `Hide it until the count rises above ${fmt(a.n)}`, onSelect: () => alertAction(a, 'dismiss', 'clear') },
-        configure ? 'divider' : null,
-        configure ? { label: 'Turn this alert off', hint: `Stop checking for ${a.kind}, for everyone`, onSelect: () => alertAction(a, 'disable', 'enable') } : null,
-      ],
-    });
-    const level = a => (a.tone === 'bad' ? 'Critical' : 'Warning');
-    const row = a => {
-      const word = a.mark ? 'Acknowledged' : level(a);
-      const note = a.mark ? `Acknowledged ${relTime(a.mark.at)} · ${a.note}` : a.note;
-      const btn = act ? h('button', { type: 'button', class: ['btn btn-icon', !desktop && 'btn-touch'], 'aria-label': `Actions for: ${a.title}`, 'aria-haspopup': 'true', 'aria-expanded': 'false',
-        onclick: e => menuFor(a, e.currentTarget) }, dotsIcon()) : null;
-      return h('div', { class: ['row attn-row', a.mark && 'is-acked'], dataset: { alert: a.id } },
-        h('div', { class: 'row-main' },
-          h('a', { class: 'link attn-link', href: a.href }, a.title),
-          h('div', { class: 'label' }, phone ? `${word} · ${note}` : note)),
-        phone ? null : chip(word, a.mark ? '' : a.tone),
-        btn ? anchor(btn) : null);
-    };
-    const hiddenRow = (a, note, label, action, allowed) => h('div', { class: 'row attn-hidden', dataset: { alert: a.id } },
-      h('div', { class: 'row-main' }, h('span', { style: 'font-weight: 500' }, a.n && action === 'clear' ? a.title : a.name), h('div', { class: 'label' }, note)),
-      allowed ? h('button', { type: 'button', class: ['btn', phone && 'btn-touch'], onclick: () => alertAction(a, action) }, label) : null);
-    const parts = [dismissed.length ? `${fmt(dismissed.length)} dismissed` : '', disabled.length ? `${fmt(disabled.length)} turned off` : ''].filter(Boolean);
-    const hidden = parts.length ? [
-      h('div', { class: ['row label attn-more', ui.showHidden && 'is-open'] }, h('span', parts.join(' · ')),
-        h('button', { type: 'button', class: 'link link-btn', 'aria-expanded': String(!!ui.showHidden), onclick: () => { ui.showHidden = !ui.showHidden; ctx.rerender(); } }, ui.showHidden ? 'Hide' : 'Show')),
-      ui.showHidden ? [
-        dismissed.map(a => hiddenRow(a, `Dismissed ${relTime(a.mark.at)} · returns if the count rises above ${fmt(a.mark.count)}`, 'Restore', 'clear', act)),
-        disabled.map(a => hiddenRow(a, `Turned off · not checked for anyone${a.n ? ` · ${fmt(a.n)} now` : ''}`, 'Turn on', 'enable', configure)),
-      ] : null,
-    ] : null;
-    const shown = [...live, ...acked];
-    // Messages for Jamf webhooks that failed in the last day (Settings › Event log).
-    const relayRow = relay && relay.failed24h ? h('div', { class: 'row attn-row', dataset: { alert: 'relay' } },
-      h('div', { class: 'row-main' },
-        h('a', { class: 'link attn-link', href: '#/settings/events?status=problems' }, `${count(relay.failed24h, 'webhook message')} could not be sent`),
-        h('div', { class: 'label' }, `In the last 24 hours, to ${count(relay.destinations, 'destination')} · see the event log`)),
-      phone ? null : chip('Failed', 'bad')) : null;
-    const open = shown.length + (relayRow ? 1 : 0);
-    return h('section', { class: 'card', 'aria-labelledby': 'attn-h' },
-      h('div', { class: 'card-head' }, h('h2', { class: 'h2', id: 'attn-h', style: 'flex-grow: 1' }, 'Needs attention'),
-        open ? chip(`${fmt(open)} open`) : chip('All clear', 'ok')),
+    const st = attentionState({ f, decisions: alerts, services, relay }, site);
+    const open = [...st.live, ...st.acked], crit = st.live.filter(a => a.tone === 'bad').length, warn = st.live.length - crit;
+    const hidden = st.dismissed.length + st.disabled.length;
+    const tally = (n, word, tone) => h('span', { class: 'attn-tally' }, h('span', { class: ['attn-dot', tone], 'aria-hidden': 'true' }), `${fmt(n)} ${word}`);
+    const seenDays = settings.attentionSeenDays();
+    return h('section', { class: 'card attn-card', 'aria-labelledby': 'attn-h' },
+      h('div', { class: 'card-head attn-head' },
+        h('h2', { class: 'h2', id: 'attn-h' }, 'Needs attention'),
+        crit ? tally(crit, 'critical', 'bad') : null,
+        warn ? tally(warn, plural(warn, 'warning'), 'warn') : null,
+        st.acked.length ? h('span', { class: 'label' }, `${fmt(st.acked.length)} acknowledged`) : null,
+        open.length ? null : chip('All clear', 'ok'),
+        h('span', { style: 'flex-grow: 1' }),
+        open.length || hidden ? h('a', { class: 'link attn-all', href: '#/attention' }, open.length > 3 ? `See all ${fmt(open.length)}` : 'Open', ' →') : null),
       // Settings › Organization can leave out devices not seen for a while: say so, so the counts aren't a surprise.
-      settings.attentionSeenDays() ? h('div', { class: 'label attn-seen', style: 'padding: 0 20px 10px' },
-        `Counting devices seen in the last ${fmt(settings.attentionSeenDays())} days`,
+      seenDays ? h('div', { class: 'label attn-seen', style: 'padding: 0 20px 10px' }, `Counting devices seen in the last ${fmt(seenDays)} days`,
         can('readSettings') ? [' · ', h('a', { class: 'link', href: '#/settings/organization' }, 'Change')] : null) : null,
-      ui.alertErr ? h('div', { class: 'alert', role: 'alert', style: 'margin: 0 20px 12px' }, ui.alertErr) : null,
-      relayRow,
-      shown.length ? shown.map(row) : relayRow ? null : h('div', { class: 'row attn-clear' },
-        h('div', { style: 'font-weight: 500' }, `Nothing ${parts.length ? 'else ' : ''}needs attention${site === 'all' ? '' : ' at this site'} right now.`),
-        h('div', { class: 'sub' }, 'Every device is managed, checking in and within the rules you set.')),
-      hidden);
+      open.length ? open.slice(0, 3).map(alertLine) : h('div', { class: 'row attn-clear' },
+        h('div', { style: 'font-weight: 500' }, `Nothing ${hidden ? 'else ' : ''}needs attention${site === 'all' ? '' : ' at this site'} right now.`),
+        h('div', { class: 'sub' }, 'Every device is managed, checking in and within the rules you set.')));
   }
 
   /* ── By site: always the whole fleet, so the picked site can be compared ── */

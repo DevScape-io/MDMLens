@@ -112,6 +112,7 @@ export const loadAlerts = cached('alerts', async () => {
 /** After POST /api/admin/alerts: keep its answer as the current decisions. */
 export function setAlerts(value) {
   store.set('alerts', { name: 'alerts', promise: Promise.resolve(value), value, at: Date.now() });
+  emit('alerts', value);       // the count beside Needs attention in the menu
 }
 /** The Apple product database, handed to fleet.js once (model → OS support). */
 export const loadProducts = cached('products', async () => {

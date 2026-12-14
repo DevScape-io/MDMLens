@@ -64,6 +64,7 @@ const ICONS = {
   replace: 'M4 8h13 M13 4l4 4-4 4 M20 16H7 M11 12l-4 4 4 4',
   health: 'M3 12h4l3-7 4 14 3-7h4',
   insights: 'M3 20h18 M6 16v-5 M11 16V5 M16 16v-8 M21 16v-3',
+  attention: 'M12 3.5l9 16H3l9-16z M12 10v4.5 M12 17.4v.1',
   compliance: 'M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3z M8.8 12.2l2.3 2.3 4.3-4.6',
 };
 /** icon('download', 16) → an <svg aria-hidden>. Names: the keys of ICONS above. */
