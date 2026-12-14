@@ -3844,9 +3844,15 @@ app.post('/api/admin/relay/routes/preview', requireCan('configure'), relayNeedsO
   // What Slack and Teams would get (Slack with @here, as a destination that mentions).
   const rich = require('./lib/relay/rich');
   const formats = { slack: rich.build('slack', msg, { mention: msg.importance === 'high' }), teams: rich.build('teams', msg) };
+  // Each destination the route sends to (or, with none picked yet, Slack, Teams and email as examples).
+  const dl = require('./lib/relay/destinations');
+  const ids = Array.isArray(b.destinationIds) ? b.destinationIds.map(Number) : [];
+  const picked = st.listDestinations().filter(d => ids.includes(d.id));
+  const shownDests = (picked.length ? picked : ['slack', 'teams', 'email'].map(type => ({ id: null, type, name: '', settings: {}, example: true })))
+    .map(d => ({ id: d.id, type: d.type, typeLabel: dl.TYPES[d.type]?.label || d.type, name: d.name, example: !!d.example, ...dl.preview(d, msg) }));
   const { vars, code, tz, ...shown } = msg;
   res.json({ matches7d: hits.length, scanned: recent.length, sample: hits.slice(0, 5).map(x => ({ publicId: x.publicId, type: x.type, subject: x.subject, receivedAt: x.receivedAt })),
-    event: { publicId: e.publicId, type: e.type, subject: e.subject, receivedAt: e.receivedAt, matches: relayRouter().matches(spec, e) }, message: shown, formats });
+    event: { publicId: e.publicId, type: e.type, subject: e.subject, receivedAt: e.receivedAt, matches: relayRouter().matches(spec, e) }, message: shown, formats, destinations: shownDests });
 });
 
 // Send a test: the route's message for its latest matching event (or a made-up one) to each of its destinations, now.

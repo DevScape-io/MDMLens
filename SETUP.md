@@ -898,7 +898,13 @@ It is tried on a sample message when saved, and refused if it isn't valid JSON.
    "any" of them. The count of matching events in the last 7 days updates as you
    edit.
 2. **Message**: a title and a body in [Liquid](https://liquidjs.com). Leave both
-   empty for the standard message. The preview uses the latest matching event.
+   empty for the standard message. The preview uses the latest matching event
+   and shows it as each of the route's destinations would (Slack, Teams and email
+   as examples until you pick some), with notes on what differs there: @here,
+   Teams' red outline, phones showing only the first lines, PagerDuty keeping the
+   message in the incident's details, or a message too long for Discord or
+   Pushover. The Slack and Teams layout card shows only when the route sends to
+   one of them.
    Fields: `event.label`, `event.time`, `device.name`, `device.site`,
    `device.model`, `device.os`, `device.compliance`, `device.link`,
    `device.jamf_link`, `policy.id`, `group.name`, `patch.title` and more (Insert a

@@ -232,6 +232,8 @@ describe('server: routes and destinations', () => {
     const pv = await api(server, 'POST', '/api/admin/relay/routes/preview', { spec: { events: ['ComputerPolicyFinished'], conditions: [{ field: 'outcome', op: 'is', value: 'failure' }] } });
     assert.equal(pv.json.matches7d, 1);
     assert.equal(pv.json.message.title, 'Policy failed: Lab Mac');
+    assert.deepEqual(pv.json.destinations.map(d => [d.type, d.example]), [['slack', true], ['teams', true], ['email', true]]);   // none picked: examples
+    assert.ok(pv.json.destinations.every(d => Array.isArray(d.notes)));
     assert.equal((await api(server, 'POST', '/api/admin/relay/routes/preview', { spec: { events: ['X'], title: '{% if %}' } })).status, 400);
     // …and shows what Slack and Teams would get, from the layout or the route's own code.
     assert.match(pv.json.formats.slack.payload.blocks[0].text.text, /^\*Policy failed: Lab Mac\*/);

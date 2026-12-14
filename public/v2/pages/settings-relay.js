@@ -23,6 +23,15 @@ const CSS = `
 .mdm .rl-msg { border: var(--bw) solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .mdm .rl-msg-title { font-weight: 600; overflow-wrap: anywhere; }
 .mdm .rl-msg-body { white-space: pre-wrap; color: var(--text-2); overflow-wrap: anywhere; }
+.mdm .rl-pd { border: var(--bw) solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.mdm .rl-pd > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; min-height: 32px; }
+.mdm .rl-pd > summary::-webkit-details-marker { display: none; }
+.mdm .rl-pd > summary::before { content: '▸'; color: var(--text-3); width: 12px; flex: none; }
+.mdm .rl-pd[open] > summary::before { content: '▾'; }
+.mdm .rl-pd[open] > summary { margin-bottom: 8px; }
+.mdm .rl-pd-name { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.mdm .rl-pd-notes { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; color: var(--text-2); display: flex; flex-direction: column; gap: 2px; }
+.mdm .rl-pd-warn { color: var(--warn); }
 .mdm .rl-fmt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px; border: var(--bw) solid var(--border); border-bottom: 0; border-radius: 8px 8px 0 0; background: var(--surface-2, transparent); }
 .mdm .rl-fmt + .field { border-top-left-radius: 0; border-top-right-radius: 0; }
 .mdm .rl-fmt .btn { min-width: 32px; height: 32px; padding: 0 8px; }
@@ -56,6 +65,7 @@ const CSS = `
 .mdm .rl-click:hover { background: var(--surface-2); }
 .mdm .rl-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 .mdm .rl-rich { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: var(--bw) solid var(--border); border-radius: 10px; min-width: 0; }
+.mdm .rl-rich[hidden] { display: none; }
 .mdm .rl-rich-h { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .mdm .rl-rich-h > :first-child { flex: 1 1 220px; min-width: 0; }
 .mdm .rl-code { min-height: 260px; font-size: 12px; line-height: 1.5; white-space: pre; tab-size: 2; }
@@ -575,7 +585,7 @@ function routeEditor(S, v, dv, route) {
   const spec = JSON.parse(JSON.stringify(route ? route.spec : { events: [], match: 'all', conditions: [], title: '', body: '', importance: 'normal', limit: null, quiet: null, collect: null }));
   const rv = v.rich || { facts: [], layout: { facts: [], buttons: true, footer: true }, starters: { slack: '', teams: '' }, maxFacts: 10 };
   const layout = JSON.parse(JSON.stringify(spec.layout || rv.layout));
-  let mode = spec.code ? 'code' : 'builder', pvTab = 'slack', lastPreview = null;
+  let mode = spec.code ? 'code' : 'builder', lastPreview = null;
   const chosen = new Set(route ? route.destinationIds : []);
   const name = field({ label: 'Name', value: route ? route.name : '', maxlength: 80, placeholder: 'For example: Failed policies', disabled: ro, touch });
   const err = h('div', { class: 'admin-slot' });
@@ -746,12 +756,18 @@ function routeEditor(S, v, dv, route) {
     h('div', { class: 'rl-rich-h' }, h('div', h('h3', { class: 'h3' }, 'Slack and Teams'),
       h('div', { class: 'label' }, 'Block Kit for Slack, an Adaptive Card for Teams.')), modeBox),
     richBody);
+  // The Slack and Teams layout matters only when the route sends to one of them (or nowhere yet).
+  const showRich = () => {
+    const types = [...chosen].map(id => dv.destinations.find(d => d.id === id)?.type);
+    richCard.hidden = chosen.size > 0 && !types.some(t => t === 'slack' || t === 'teams') && !spec.code;
+  };
+  showRich();
 
   // ── 3 Send to ──
   const destBox = h('div', { class: 'stack', style: '--gap: 4px' },
     dv.destinations.length ? dv.destinations.map(d => checkbox(h('span', `${d.typeLabel} · ${d.name}`, h('span', { class: 'label' }, ` ${d.where}`),
       !d.enabled ? h('span', { class: 'label' }, ' · paused') : d.health?.last?.status === 'failed' ? [' ', chip('Failing', 'bad')] : null),
-    { checked: chosen.has(d.id), disabled: ro, onchange: e => { if (e.target.checked) chosen.add(d.id); else chosen.delete(d.id); } }).el)
+    { checked: chosen.has(d.id), disabled: ro, onchange: e => { if (e.target.checked) chosen.add(d.id); else chosen.delete(d.id); showRich(); later(); } }).el)
       : h('div', { class: 'sub' }, 'No destinations yet. ', h('a', { class: 'link', href: sectionHref('destinations') }, 'Add one'), ' first.'));
   const imp = field({ label: 'Importance', tag: 'select', disabled: ro, touch, help: 'High: ntfy rings, Slack adds @here, Teams outlines the card in red.',
     children: [['normal', 'Normal'], ['high', 'High']].map(([k, t]) => h('option', { value: k, selected: spec.importance === k }, t)) });
@@ -780,7 +796,7 @@ function routeEditor(S, v, dv, route) {
     if (!spec.events.length) { matchCount.textContent = ''; return; }
     const mine = ++seq;
     let r;
-    try { r = await api.post('/api/admin/relay/routes/preview', { spec: readSpec() }); } catch (e) {
+    try { r = await api.post('/api/admin/relay/routes/preview', { spec: readSpec(), destinationIds: [...chosen] }); } catch (e) {
       if (mine !== seq || quiet(e)) return;
       setChildren(previewBox, h('div', { class: 'admin-bad' }, e.message));
       return;
@@ -791,35 +807,46 @@ function routeEditor(S, v, dv, route) {
     lastPreview = r;
     drawPreview();
   }
+  // One card per destination the route sends to: how it shows there, and what differs.
+  function msgView(m, { formatted, subject } = {}) {
+    const M = window.MDMLensMarkup;
+    return h('div', { class: 'rl-msg' },
+      h('div', { class: 'rl-msg-title' }, subject ? h('span', { class: 'label' }, 'Subject: ') : null, m.importance === 'high' && !subject ? '❗ ' : '', m.title),
+      m.body ? h('div', { class: 'rl-msg-body' }, formatted ? marked(m.body) : (M ? M.toPlain(m.body) : m.body)) : null,
+      m.links.length ? h('div', { class: 'rl-chips' }, m.links.map(l => h('span', { class: 'link' }, l.title))) : null);
+  }
+  function destView(d, m) {
+    if (d.type === 'slack') return slackView(d.payload);
+    if (d.type === 'teams') return teamsView(d.payload);
+    if (d.type === 'email') return msgView(m, { formatted: true, subject: true });
+    if (d.type === 'discord') return msgView(m, { formatted: true });
+    if (d.type === 'pushover') return msgView(m, { formatted: !!d.payload?.html });
+    return msgView(m, { formatted: false });
+  }
   function drawPreview() {
     const r = lastPreview;
     if (!r) return;
-    const tabs = h('div', { class: 'rl-chips', role: 'group', 'aria-label': 'Preview for' }, [['slack', 'Slack'], ['teams', 'Teams'], ['plain', 'Email, ntfy and others']].map(([k, t]) =>
-      h('button', { type: 'button', class: ['pill', touch && 'pill-touch'], 'aria-pressed': String(pvTab === k), dataset: { pvtab: k }, onclick: () => { pvTab = k; drawPreview(); } }, t)));
-    let view;
-    if (pvTab === 'plain') {
-      view = h('div', { class: 'rl-msg' },
-        h('div', { class: 'rl-msg-title' }, r.message.importance === 'high' ? '❗ ' : '', r.message.title),
-        r.message.body ? h('div', { class: 'rl-msg-body' }, marked(r.message.body)) : null,
-        r.message.links.length ? h('div', { class: 'rl-chips' }, r.message.links.map(l => h('span', { class: 'link' }, l.title))) : null,
-        h('div', { class: 'field-help' }, 'Email and Pushover show it like this. ntfy, PagerDuty and HTTP get the same words without bold, italic or links.'));
-    } else {
-      const f = r.formats?.[pvTab] || {};
-      const json = JSON.stringify(f.payload ?? null, null, 2);
-      const pre = h('pre', { class: 'rl-pre' }, json);
-      const builder = pvTab === 'slack' && Array.isArray(f.payload?.blocks)
-        ? h('a', { class: 'link', href: `https://app.slack.com/block-kit-builder#${encodeURIComponent(JSON.stringify({ blocks: f.payload.blocks }))}`, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Block Kit Builder ↗')
+    const dests = r.destinations || [];
+    const cards = dests.map((d, i) => {
+      const warns = d.notes.filter(n => n.level === 'warn').length;
+      const json = d.payload && d.type !== 'email' ? JSON.stringify(d.payload, null, 2) : null;
+      const builder = d.type === 'slack' && Array.isArray(d.payload?.blocks)
+        ? h('a', { class: 'link', href: `https://app.slack.com/block-kit-builder#${encodeURIComponent(JSON.stringify({ blocks: d.payload.blocks }))}`, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Block Kit Builder ↗')
         : null;
-      view = [
-        f.problem ? message('warn', `The route's ${pvTab === 'slack' ? 'Slack' : 'Teams'} code could not be used with this event: ${f.problem}. This is the builder's layout, which would go instead.`) : null,
-        pvTab === 'slack' ? slackView(f.payload) : teamsView(f.payload),
-        h('details', h('summary', { class: 'link' }, 'The JSON sent'), h('div', { class: 'stack', style: '--gap: 8px; margin-top: 8px' }, pre,
-          h('div', { class: 'admin-inline' }, copyButton(json, null, 'Copy JSON'), builder))),
-      ];
-    }
+      return h('details', { class: 'rl-pd', open: i < 3 || warns > 0 },
+        h('summary', h('span', { class: 'rl-pd-name' }, d.example ? d.typeLabel : `${d.typeLabel} · ${d.name}`),
+          warns ? chip(`${warns} to check`, 'warn') : chip('Looks right', 'ok')),
+        h('div', { class: 'stack', style: '--gap: 8px' },
+          destView(d, r.message),
+          d.notes.length ? h('ul', { class: 'rl-pd-notes' }, d.notes.map(n => h('li', { class: n.level === 'warn' ? 'rl-pd-warn' : null }, n.level === 'warn' ? h('b', 'Check: ') : null, n.text))) : null,
+          json ? h('details', h('summary', { class: 'link' }, d.type === 'slack' || d.type === 'teams' ? 'The JSON sent' : 'What is sent'),
+            h('div', { class: 'stack', style: '--gap: 8px; margin-top: 8px' }, h('pre', { class: 'rl-pre' }, json),
+              h('div', { class: 'admin-inline' }, copyButton(json, null, 'Copy JSON'), builder))) : null));
+    });
     setChildren(previewBox,
       h('div', { class: 'label' }, `Preview with the event from ${whenText(r.event.receivedAt)} (${label(r.event.type)}${r.event.subject ? `, ${r.event.subject}` : ''}). Close to what each shows, not exact.`),
-      tabs, view);
+      dests.some(d => d.example) ? message('info', 'No destinations picked yet (step 3), so this is how Slack, Teams and email would show it.') : null,
+      cards);
   }
   function readSpec() {
     const count = Number(limCount.value);

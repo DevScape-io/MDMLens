@@ -490,3 +490,40 @@ describe('Message formatting: written once, sent the way each app wants it', () 
     assert.match(dests.FORMAT.ntfy(out, { settings: { topic: 't' } }).message, /^• Policy failed: a_b_c\n/);
   });
 });
+
+describe('Preview: what each destination gets, and how it differs', () => {
+  const send = async (spec, over) => {
+    const st = storeLib.open({ dataDir: tmp(), now: () => T0 });
+    return router.message(router.cleanSpec({ events: ['ComputerPolicyFinished'], ...spec }), event(st, over), settings());
+  };
+  const texts = r => r.notes.map(n => `${n.level}: ${n.text}`);
+
+  test('notes by kind: @here, red outline, phones, PagerDuty; keys never shown', async () => {
+    const m = await send({ importance: 'high', body: '**Serial** {{ device.serial }}\nline 2\nline 3\nline 4\nline 5' });
+    assert.match(texts(dests.preview({ type: 'slack', settings: { mention: false } }, m)).join('\n'), /info: High importance, but @here is turned off/);
+    assert.match(texts(dests.preview({ type: 'slack', settings: {} }, m)).join('\n'), /info: High importance adds @here/);
+    assert.match(texts(dests.preview({ type: 'teams', settings: {} }, m)).join('\n'), /red outline/);
+    const ntfy = dests.preview({ type: 'ntfy', settings: { server: 'https://ntfy.sh', topic: 't' } }, m);
+    assert.match(texts(ntfy).join('\n'), /without bold, italic or links[\s\S]*first few lines[\s\S]*rings/);
+    const po = dests.preview({ type: 'pushover', settings: {} }, m);
+    assert.equal(po.payload.token, '•••');
+    assert.equal(po.payload.html, 1);
+    const pd = dests.preview({ type: 'pagerduty', settings: { region: 'us' } }, m);
+    assert.equal(pd.payload.routing_key, '•••');
+    assert.match(texts(pd).join('\n'), /critical/);
+    assert.equal(dests.preview({ type: 'email', settings: { to: ['it@example.org'] } }, m).payload.subject, m.title);
+  });
+
+  test('a warning when something will not come out as written', async () => {
+    const long = await send({ body: '**x** ' + 'y'.repeat(1100) });
+    const po = dests.preview({ type: 'pushover', settings: {} }, long);
+    assert.equal(po.payload.html, undefined);
+    assert.ok(po.notes.some(n => n.level === 'warn' && /1,024/.test(n.text)));
+    const d = dests.preview({ type: 'discord', settings: {} }, await send({ body: 'z'.repeat(3000) }));
+    assert.ok(d.notes.some(n => n.level === 'warn' && /2,000/.test(n.text)));
+    const bad = dests.preview({ type: 'http', settings: { body: '{ "a": {{ nope }} }' } }, long);
+    assert.ok(bad.notes.some(n => n.level === 'warn'));
+    const plain = await send({});
+    assert.deepEqual(dests.preview({ type: 'email', settings: {} }, plain).notes, []);
+  });
+});

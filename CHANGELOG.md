@@ -60,6 +60,9 @@ All notable changes to MDMLens are listed here. Versions follow
   plain words for ntfy, PagerDuty and HTTP. Slack's `*bold*` still works, and now
   shows in Teams too. Values from the event are never read as formatting. Route
   code gets `text_slack` and `text_teams`.
+- **The route preview shows each destination** the route sends to, with notes on
+  what will differ there (and a "to check" mark when something won't come out as
+  written), in place of the Slack / Teams / others tabs.
 - **Settings › Webhooks and alerts**: Jamf webhooks (on/off, keys, Jamf Cloud's
   addresses), Event log (filters, each event with what Jamf Pro sent and every
   message, Send again), Routes and Destinations (Send test). Home lists Jamf
